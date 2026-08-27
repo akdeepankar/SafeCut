@@ -1,0 +1,51 @@
+import { PipelineStage, JobStatus } from "./job";
+
+export type JobEventType =
+  | "JOB_CREATED"
+  | "JOB_STARTED"
+  | "JOB_COMPLETED"
+  | "JOB_FAILED"
+  | "JOB_CANCELLED"
+  | "JOB_PAUSED"
+  | "JOB_RESUMED"
+  | "STAGE_STARTED"
+  | "STAGE_PROGRESS"
+  | "STAGE_COMPLETED"
+  | "STAGE_FAILED"
+  | "SCENE_ANALYZED"
+  | "DETECTION_CREATED"
+  | "DETECTION_DISCOVERED"
+  | "DETECTION_UPDATED"
+  | "NARRATIVE_ANALYSIS_CREATED"
+  | "ADAPTATION_PLAN_CREATED"
+  | "PLAN_GENERATED"
+  | "ADAPTATION_EXECUTION_STARTED"
+  | "ADAPTATION_EXECUTION_PROGRESS"
+  | "ADAPTATION_EXECUTION_COMPLETED"
+  | "ADAPTATION_EXECUTION_FAILED"
+  | "GENERATION_ATTEMPT_STARTED"
+  | "GENERATION_ATTEMPT_COMPLETED"
+  | "VALIDATION_COMPLETED"
+  | "VALIDATION_FAILED"
+  | "HUMAN_REVIEW_REQUIRED"
+  | "HUMAN_REVIEW_RESOLVED"
+  | "RENDER_STARTED"
+  | "RENDER_PROGRESS"
+  | "RENDER_COMPLETED"
+  | "TIMELINE_UPDATED"
+  | "MANUAL_DETECTION_CREATED"
+  | "MANUAL_DETECTION_UPDATED"
+  | "MANUAL_DETECTION_DELETED"
+  | "LOG_MESSAGE"
+  | "HEARTBEAT";
+
+export interface SafeCutJobEvent {
+  event_id: string;
+  job_id: string;
+  video_id?: string;
+  type: JobEventType;
+  stage?: PipelineStage;
+  timestamp: string;
+  sequence: number;
+  payload: Record<string, any>;
+}

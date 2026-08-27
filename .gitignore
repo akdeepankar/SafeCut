@@ -1,0 +1,53 @@
+# Python virtual environments
+.venv/
+venv/
+ENV/
+env/
+python-env/
+
+# Python cache & testing
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+
+# Node/Next.js files
+node_modules/
+.next/
+out/
+build/
+.docusaurus/
+.next-env.d.ts
+
+# Environment and sensitive variables
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+*.pem
+*.key
+
+# Sensitive GCP/Firebase keys
+*service-account*.json
+*gcp*.json
+*firebase*.json
+*credentials*.json
+secrets/
+
+# Local data & temporary files
+data/
+tmp/
+temp/
+*.log
+*.mp4
+*.mp3
+*.wav
+
+# OS files
+.DS_Store
+Thumbs.db
