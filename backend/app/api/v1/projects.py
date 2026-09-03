@@ -26,6 +26,10 @@ class CreateProjectRequest(BaseModel):
     pause_before_generation: bool = False
     visual_provider: str = "vertex_ai_veo"
     visual_model: str = "veo-3.1-generate-001"
+    country: Optional[str] = "India"
+    release_type: Optional[str] = "STREAMING"
+    audience: Optional[str] = "FAMILY"
+    policy_id: Optional[str] = None
 
 from pydantic import BaseModel
 
@@ -68,6 +72,10 @@ async def create_project(
         visual_provider=req.visual_provider,
         visual_model=req.visual_model,
         detection_config=DetectionConfig(precision=prec_enum),
+        country=req.country,
+        release_type=req.release_type,
+        audience=req.audience or req.audience_profile_id,
+        policy_id=req.policy_id,
     )
 
     # Launch background job execution

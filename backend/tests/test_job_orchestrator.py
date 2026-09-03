@@ -241,9 +241,19 @@ def mock_services(test_repos):
     visual_render_service.render_full_visual_adaptation = AsyncMock(return_value=mock_render)
     visual_render_service.render_full_video = AsyncMock(return_value=mock_render)
 
+    video_understanding_agent = MagicMock()
+    from app.agents.interfaces import AgentExecutionResult
+    video_understanding_agent.run = AsyncMock(return_value=AgentExecutionResult(
+        agent_name="SafeCutVideoUnderstandingAgent",
+        success=True,
+        summary="Analysis completed",
+        data={"detections_count": 1, "scenes_requiring_action": 1}
+    ))
+
     return {
         "video_intake_service": video_intake_service,
         "source_media_cache": source_media_cache,
+        "video_understanding_agent": video_understanding_agent,
         "video_intake_agent": video_intake_agent,
         "scene_agent": scene_agent,
         "indexing_service": indexing_service,
@@ -275,6 +285,7 @@ def orchestrator(test_repos, mock_services):
         visual_render_repo=test_repos["visual_render_repo"],
         video_intake_service=mock_services["video_intake_service"],
         source_media_cache=mock_services["source_media_cache"],
+        video_understanding_agent=mock_services["video_understanding_agent"],
         video_intake_agent=mock_services["video_intake_agent"],
         scene_agent=mock_services["scene_agent"],
         indexing_service=mock_services["indexing_service"],
@@ -547,6 +558,7 @@ async def test_human_review_pause_and_approval_workflow(test_repos, mock_service
         visual_render_repo=test_repos["visual_render_repo"],
         video_intake_service=mock_services["video_intake_service"],
         source_media_cache=mock_services["source_media_cache"],
+        video_understanding_agent=mock_services["video_understanding_agent"],
         video_intake_agent=mock_services["video_intake_agent"],
         scene_agent=mock_services["scene_agent"],
         indexing_service=mock_services["indexing_service"],
@@ -855,20 +867,16 @@ async def test_narrative_analysis_event_emission_and_schema_compatibility(test_r
     assert updated_job.status == JobStatus.COMPLETED
     assert updated_job.error is None
 
-    # Inspect the emitted NARRATIVE_ANALYSIS_CREATED event payload
+    # Inspect the emitted event payload containing narrative and story context
     events = await test_repos["event_service"].get_history(job.job_id)
-    nar_events = [e for e in events if e.type == JobEventType.NARRATIVE_ANALYSIS_CREATED]
-    assert len(nar_events) == 1
-    nar_event = nar_events[0]
-    payload = nar_event.payload
+    det_events = [e for e in events if e.type in (JobEventType.DETECTION_FOUND, JobEventType.DETECTION_CREATED)]
+    assert len(det_events) >= 1
+    det_event = det_events[0]
+    payload = det_event.payload
 
-    assert payload["analysis_id"] == "nar_test_abc123"
     assert payload["detection_id"] == "det_nar_1"
-    assert payload["narrative_purpose"] == "Demonstrate reconciliation and confirmed commitment"
-    assert payload["emotional_intent"] == "Warm relief and romantic reconciliation"
-    assert payload["adaptation_freedom"] == "medium"
-    assert payload["confidence"] == 0.95
-    assert "dramatic_intent" not in payload
+    assert "narrative_function" in payload
+    assert "emotional_intent" in payload
 
 
 @pytest.mark.asyncio
@@ -998,7 +1006,7 @@ async def test_stage_progress_and_canonical_event_emission_flow(test_repos, orch
     assert JobEventType.JOB_STARTED in event_types
     assert JobEventType.STAGE_STARTED in event_types
     assert JobEventType.STAGE_COMPLETED in event_types
-    assert JobEventType.DETECTION_DISCOVERED in event_types
+    assert (JobEventType.DETECTION_FOUND in event_types or JobEventType.DETECTION_CREATED in event_types or JobEventType.DETECTION_DISCOVERED in event_types)
     assert JobEventType.PLAN_GENERATED in event_types
     assert JobEventType.TIMELINE_UPDATED in event_types
     assert JobEventType.RENDER_STARTED in event_types
@@ -1473,6 +1481,7 @@ async def test_zero_content_detections_completes_job_cleanly(test_repos, mock_se
         visual_render_repo=test_repos["visual_render_repo"],
         video_intake_service=mock_services["video_intake_service"],
         source_media_cache=mock_services["source_media_cache"],
+        video_understanding_agent=mock_services["video_understanding_agent"],
         video_intake_agent=mock_services["video_intake_agent"],
         scene_agent=mock_services["scene_agent"],
         indexing_service=mock_services["indexing_service"],
@@ -1522,8 +1531,7 @@ async def test_zero_content_detections_completes_job_cleanly(test_repos, mock_se
 
     # Check stages
     stage_statuses = {s.stage: s.status for s in updated_job.stages}
-    assert stage_statuses[PipelineStage.CONTENT_DETECTION] == StageStatus.COMPLETED
-    assert stage_statuses[PipelineStage.NARRATIVE_ANALYSIS] == StageStatus.SKIPPED
+    assert stage_statuses[PipelineStage.VIDEO_UNDERSTANDING] == StageStatus.COMPLETED
     assert stage_statuses[PipelineStage.ADAPTATION_PLANNING] == StageStatus.SKIPPED
     assert stage_statuses[PipelineStage.REVIEW] == StageStatus.SKIPPED
     assert stage_statuses[PipelineStage.ADAPTATION_EXECUTION] == StageStatus.SKIPPED
@@ -1591,6 +1599,7 @@ async def test_retry_zero_detection_job_recovers_cleanly(test_repos, mock_servic
         visual_render_repo=test_repos["visual_render_repo"],
         video_intake_service=mock_services["video_intake_service"],
         source_media_cache=mock_services["source_media_cache"],
+        video_understanding_agent=mock_services["video_understanding_agent"],
         video_intake_agent=mock_services["video_intake_agent"],
         scene_agent=mock_services["scene_agent"],
         indexing_service=mock_services["indexing_service"],
@@ -1723,6 +1732,7 @@ async def test_detection_precision_configuration_and_deeper_scan_retry(test_repo
         visual_render_repo=test_repos["visual_render_repo"],
         video_intake_service=mock_services["video_intake_service"],
         source_media_cache=mock_services["source_media_cache"],
+        video_understanding_agent=mock_services["video_understanding_agent"],
         video_intake_agent=mock_services["video_intake_agent"],
         scene_agent=mock_services["scene_agent"],
         indexing_service=mock_services["indexing_service"],
@@ -1785,6 +1795,7 @@ async def test_job_orchestrator_transcription_retry_reuses_video_and_source_medi
         visual_render_repo=test_repos["visual_render_repo"],
         video_intake_service=mock_services["video_intake_service"],
         source_media_cache=mock_services["source_media_cache"],
+        video_understanding_agent=mock_services["video_understanding_agent"],
         video_intake_agent=mock_services["video_intake_agent"],
         scene_agent=mock_services["scene_agent"],
         indexing_service=mock_services["indexing_service"],

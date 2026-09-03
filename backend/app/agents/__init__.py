@@ -3,19 +3,19 @@ from app.agents.interfaces import (
     AgentContext,
     AgentExecutionResult,
     IAdaptationAgent,
-    ISceneAgent,
     IAudioAgent,
 )
 from app.agents.video_intake_agent import VideoIntakeAgent
-from app.agents.scene_understanding_agent import SceneUnderstandingAgent
+from app.agents.safecut_video_understanding_agent import SafeCutVideoUnderstandingAgent
+from app.agents.adaptation_planner_agent import AdaptationPlannerAgent
 
 __all__ = [
     "BaseAgent",
     "AgentContext",
     "AgentExecutionResult",
     "IAdaptationAgent",
-    "ISceneAgent",
     "IAudioAgent",
     "VideoIntakeAgent",
-    "SceneUnderstandingAgent",
+    "SafeCutVideoUnderstandingAgent",
+    "AdaptationPlannerAgent",
 ]

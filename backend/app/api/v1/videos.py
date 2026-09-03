@@ -42,17 +42,19 @@ from app.models.adaptation import (
 from app.models.enums import AdaptationPlanStatus
 from app.services.video_intake import VideoIntakeService
 from app.agents.video_intake_agent import VideoIntakeAgent
-from app.agents.scene_understanding_agent import SceneUnderstandingAgent
+from app.agents.safecut_video_understanding_agent import SafeCutVideoUnderstandingAgent
+from app.agents.interfaces import AgentContext
 from app.services.movie_indexing_service import MovieIndexingService
 from app.services.movie_context_service import MovieContextService
-from app.services.content_detection_service import ContentDetectionService
-from app.services.narrative_analysis_service import NarrativeAnalysisService
 from app.services.adaptation_planning_service import AdaptationPlanningService
 from app.services.source_media_cache_service import SourceMediaCacheService
 from app.services.media_storage_service import MediaStorageService
 from app.repositories.interfaces.video_repository import IVideoRepository
 from app.repositories.interfaces.transcript_repository import ITranscriptRepository
 from app.repositories.interfaces.scene_repository import ISceneRepository
+from app.repositories.interfaces.content_detection_repository import IContentDetectionRepository
+from app.repositories.interfaces.narrative_repository import INarrativeAnalysisRepository
+from app.repositories.interfaces.adaptation_repository import IAdaptationPlanRepository
 from app.api.deps import (
     get_video_intake_service,
     get_video_intake_agent,
@@ -60,13 +62,14 @@ from app.api.deps import (
     get_source_media_cache_service,
     get_media_storage_service,
     get_transcript_repository,
-    get_scene_understanding_agent,
     get_scene_repository,
+    get_content_detection_repository,
+    get_narrative_analysis_repository,
+    get_adaptation_plan_repository,
+    get_adaptation_planning_service,
+    get_safecut_video_understanding_agent,
     get_movie_indexing_service,
     get_movie_context_service,
-    get_content_detection_service,
-    get_narrative_analysis_service,
-    get_adaptation_planning_service,
 )
 from app.core.exceptions import TranscriptNotFoundError, ScenesNotFoundError, VideoNotFoundError
 from app.db.firebase_auth import get_current_user, CurrentUser
@@ -94,6 +97,80 @@ async def import_video(
     logger.info(f"Incoming video import request: {payload.url}")
     record = await service.import_video(payload)
     return record.to_response()
+
+
+from fastapi import UploadFile, File
+from app.models.video import VideoRecord, VideoMetadata
+from app.models.enums import VideoSource, VideoStatus
+from app.services.video_intake import generate_video_id
+import shutil
+
+@router.post(
+    "/upload",
+    response_model=VideoResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Upload custom video file directly to GCS",
+)
+async def upload_video_file(
+    file: UploadFile = File(...),
+    video_repo: IVideoRepository = Depends(get_video_repository),
+    storage_service: MediaStorageService = Depends(get_media_storage_service),
+) -> VideoResponse:
+    """
+    Upload a local MP4 file to Cloud Run, stage it to GCS, and initialize VideoRecord.
+    """
+    video_id = generate_video_id()
+    logger.info(f"Uploading file: {file.filename} as {video_id}")
+    
+    # Save local temporary file in workspace
+    temp_dir = os.path.join(settings.MEDIA_TEMP_DIR, video_id)
+    os.makedirs(temp_dir, exist_ok=True)
+    temp_file_path = os.path.join(temp_dir, file.filename)
+    
+    try:
+        with open(temp_file_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+            
+        # Determine GCS bucket key
+        gcs_key = storage_service.get_source_video_key(video_id)
+        
+        # Upload to persistent GCS storage
+        storage_service.upload_and_clean(temp_file_path, gcs_key, file.content_type or "video/mp4")
+        
+        # Create metadata
+        metadata = VideoMetadata(
+            external_id=video_id,
+            title=file.filename or "Uploaded Video",
+            duration_ms=0, # Will be probed on cache loading
+            thumbnail_url="https://images.unsplash.com/photo-1485846234645-a62644f84728?auto=format&fit=crop&q=80&w=350",
+            source_url=f"https://storage.googleapis.com/{settings.SAFECUT_MEDIA_BUCKET}/{gcs_key}",
+            author="Uploaded File",
+        )
+        
+        # Create and save video entity
+        record = VideoRecord(
+            video_id=video_id,
+            external_id=video_id,
+            source=VideoSource.DIRECT_UPLOAD,
+            source_url=metadata.source_url,
+            title=metadata.title,
+            duration_ms=0,
+            thumbnail_url=metadata.thumbnail_url,
+            status=VideoStatus.IMPORTED,
+            metadata=metadata,
+            storage_provider="gcs" if settings.MEDIA_STORAGE_PROVIDER == "gcs" else "local",
+            bucket=settings.SAFECUT_MEDIA_BUCKET if settings.MEDIA_STORAGE_PROVIDER == "gcs" else None,
+            object_path=gcs_key,
+            content_type=file.content_type or "video/mp4",
+        )
+        
+        saved_record = await video_repo.save(record)
+        return saved_record.to_response()
+    finally:
+        # Clean up local temp folder
+        if os.path.exists(temp_dir):
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
 
 
 @router.post(
@@ -185,34 +262,23 @@ async def get_transcript(
     response_model=AnalyzeScenesResponse,
     status_code=status.HTTP_200_OK,
     summary="Analyze video scenes and cinematic boundaries",
-    description="Executes SceneUnderstandingAgent using visual detection, audio transcripts, and Gemini multimodal analysis.",
+    description="Returns structured scenes for the video.",
 )
 async def analyze_scenes(
     video_id: str,
     force: bool = Query(default=False, description="Force re-analysis even if cached."),
-    agent: SceneUnderstandingAgent = Depends(get_scene_understanding_agent),
     scene_repo: ISceneRepository = Depends(get_scene_repository),
 ) -> AnalyzeScenesResponse:
     """
-    Triggers SceneUnderstandingAgent workflow for a video.
+    Retrieves scenes for a video.
     """
     logger.info(f"Executing analyze-scenes endpoint for video_id={video_id}, force={force}")
-    if not force:
-        existing = await scene_repo.get_by_video_id(video_id)
-        if existing:
-            return AnalyzeScenesResponse(
-                video_id=video_id,
-                status="scenes_analyzed",
-                scene_count=len(existing),
-                scenes=existing,
-            )
-
-    scenes = await agent.run(video_id=video_id)
+    existing = await scene_repo.get_by_video_id(video_id) or []
     return AnalyzeScenesResponse(
         video_id=video_id,
         status="scenes_analyzed",
-        scene_count=len(scenes),
-        scenes=scenes,
+        scene_count=len(existing),
+        scenes=existing,
     )
 
 
@@ -221,7 +287,7 @@ async def analyze_scenes(
     response_model=ScenesListResponse,
     status_code=status.HTTP_200_OK,
     summary="Get structured scenes by video ID",
-    description="Fetches all structured scenes produced by SceneUnderstandingAgent.",
+    description="Fetches all structured scenes for a video.",
 )
 async def get_scenes(
     video_id: str,
@@ -241,28 +307,51 @@ async def get_scenes(
 
 
 @router.post(
+    "/{video_id}/understand-video",
+    response_model=DetectContentResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Execute Gemini 3.7 Flash Agentic Video Understanding",
+    description="Analyzes the video directly using Gemini 3.7 Flash Agentic Video Understanding to locate sensitive moments and narrative preservation constraints.",
+)
+async def understand_video(
+    video_id: str,
+    payload: Optional[DetectContentRequest] = Body(default=None),
+    force: bool = Query(default=False, description="Force re-analysis even if results are already cached."),
+    agent: SafeCutVideoUnderstandingAgent = Depends(get_safecut_video_understanding_agent),
+) -> DetectContentResponse:
+    """
+    Triggers SafeCutVideoUnderstandingAgent workflow for a video using Gemini 3.7 Flash.
+    """
+    profile_id = payload.audience_profile_id if payload else "FAMILY"
+    logger.info(f"Executing understand-video endpoint: video_id={video_id}, profile={profile_id}, force={force}")
+    result = await agent.run(
+        AgentContext(video_id=video_id, metadata={"audience_profile_id": profile_id, "force": force})
+    )
+    return DetectContentResponse.model_validate(result.data)
+
+
+@router.post(
     "/{video_id}/detect-content",
     response_model=DetectContentResponse,
     status_code=status.HTTP_200_OK,
     summary="Detect content sensitivity and apply audience policy",
-    description="Executes ContentDetectionAgent to analyze structured scenes against the chosen Audience Profile, pinpointing exact word-level/visual timestamps and resolving policy actions.",
+    description="Executes SafeCutVideoUnderstandingAgent to analyze content against the chosen Audience Profile, pinpointing exact sensitive timestamps.",
 )
 async def detect_content(
     video_id: str,
     payload: Optional[DetectContentRequest] = Body(default=None),
     force: bool = Query(default=False, description="Force re-detection even if results are already cached."),
-    service: ContentDetectionService = Depends(get_content_detection_service),
+    agent: SafeCutVideoUnderstandingAgent = Depends(get_safecut_video_understanding_agent),
 ) -> DetectContentResponse:
     """
-    Triggers ContentDetectionAgent workflow for a video.
+    Triggers Video Understanding / Content Detection workflow for a video.
     """
     profile_id = payload.audience_profile_id if payload else "FAMILY"
     logger.info(f"Executing detect-content endpoint: video_id={video_id}, profile={profile_id}, force={force}")
-    return await service.detect_content(
-        video_id=video_id,
-        audience_profile_id=profile_id,
-        force=force,
+    result = await agent.run(
+        AgentContext(video_id=video_id, metadata={"audience_profile_id": profile_id, "force": force})
     )
+    return DetectContentResponse.model_validate(result.data)
 
 
 @router.get(
@@ -278,17 +367,22 @@ async def get_detections(
     subtype: Optional[str] = Query(default=None, description="Filter by subtype (e.g. profanity, abusive_language)."),
     action: Optional[str] = Query(default=None, description="Filter by policy action (ALLOW, FLAG, ADAPT, HUMAN_REVIEW)."),
     scene_id: Optional[str] = Query(default=None, description="Filter by specific scene_id."),
-    service: ContentDetectionService = Depends(get_content_detection_service),
+    detection_repo: IContentDetectionRepository = Depends(get_content_detection_repository),
 ) -> DetectionsListResponse:
     """
     Retrieves detections for a video with optional filters.
     """
-    return await service.get_detections(
+    detections = await detection_repo.get_detections(
         video_id=video_id,
         category=category,
         subtype=subtype,
         action=action,
         scene_id=scene_id,
+    )
+    return DetectionsListResponse(
+        video_id=video_id,
+        total=len(detections),
+        detections=detections,
     )
 
 
@@ -301,12 +395,12 @@ async def get_detections(
 )
 async def get_detection_summary(
     video_id: str,
-    service: ContentDetectionService = Depends(get_content_detection_service),
+    detection_repo: IContentDetectionRepository = Depends(get_content_detection_repository),
 ) -> DetectionSummaryResponse:
     """
     Retrieves summary metrics across all detections for a video.
     """
-    return await service.get_summary(video_id)
+    return await detection_repo.get_summary(video_id)
 
 
 @router.post(
@@ -314,23 +408,26 @@ async def get_detection_summary(
     response_model=AnalyzeNarrativeResponse,
     status_code=status.HTTP_200_OK,
     summary="Analyze narrative purpose and essential story state",
-    description="Executes NarrativeUnderstandingAgent on all ADAPT and HUMAN_REVIEW flagged detections to determine what story meaning must survive.",
+    description="Analyzes narrative purpose and story invariants for detections.",
 )
 async def analyze_narrative(
     video_id: str,
     payload: Optional[AnalyzeNarrativeRequest] = Body(default=None),
     force: bool = Query(default=False, description="Force re-analysis even if results are cached."),
-    service: NarrativeAnalysisService = Depends(get_narrative_analysis_service),
+    narrative_repo: INarrativeAnalysisRepository = Depends(get_narrative_analysis_repository),
 ) -> AnalyzeNarrativeResponse:
     """
-    Triggers NarrativeUnderstandingAgent workflow on flagged detections.
+    Retrieves narrative analyses for a video.
     """
     profile_id = payload.audience_profile_id if payload else "FAMILY"
     logger.info(f"Executing analyze-narrative endpoint: video_id={video_id}, profile={profile_id}, force={force}")
-    return await service.analyze_narrative(
+    analyses = await narrative_repo.get_analyses(video_id=video_id) or []
+    return AnalyzeNarrativeResponse(
         video_id=video_id,
         audience_profile_id=profile_id,
-        force=force,
+        status="completed",
+        analyses_count=len(analyses),
+        analyses=analyses,
     )
 
 
@@ -345,15 +442,20 @@ async def get_narrative_analyses(
     video_id: str,
     scene_id: Optional[str] = Query(default=None, description="Filter by specific scene_id."),
     detection_id: Optional[str] = Query(default=None, description="Filter by specific detection_id."),
-    service: NarrativeAnalysisService = Depends(get_narrative_analysis_service),
+    narrative_repo: INarrativeAnalysisRepository = Depends(get_narrative_analysis_repository),
 ) -> NarrativeAnalysesListResponse:
     """
     Retrieves narrative understanding analyses for a video with optional filters.
     """
-    return await service.get_analyses(
+    analyses = await narrative_repo.get_analyses(
         video_id=video_id,
         scene_id=scene_id,
         detection_id=detection_id,
+    )
+    return NarrativeAnalysesListResponse(
+        video_id=video_id,
+        total=len(analyses),
+        analyses=analyses,
     )
 
 
@@ -475,15 +577,15 @@ async def execute_adaptation_plan(
     "/{video_id}/index",
     response_model=IndexVideoResponse,
     status_code=status.HTTP_200_OK,
-    summary="Index video transcript and scenes into ClickHouse Cloud",
-    description="Syncs transcripts and structured scenes from Firestore into ClickHouse Cloud analytical tables for agent memory.",
+    summary="Index video transcript and scenes into Firestore analytical memory",
+    description="Syncs transcripts and structured scenes from Firestore into Firestore-backed analytical index for agent memory.",
 )
 async def index_video(
     video_id: str,
     service: MovieIndexingService = Depends(get_movie_indexing_service),
 ) -> IndexVideoResponse:
     """
-    Index video data into ClickHouse Cloud memory layer.
+    Index video data into Firestore-backed analytical memory.
     """
     logger.info(f"Executing index_video endpoint: video_id={video_id}")
     return await service.index_video(video_id=video_id)
@@ -494,7 +596,7 @@ async def index_video(
     response_model=SceneContextResponse,
     status_code=status.HTTP_200_OK,
     summary="Get surrounding scene narrative context",
-    description="Queries ClickHouse memory for a target scene, its preceding scenes, and following scenes.",
+    description="Queries Firestore-backed scene memory for a target scene, its preceding scenes, and following scenes.",
 )
 @router.get(
     "/{video_id}/context/scenes/{scene_id}",
@@ -516,7 +618,7 @@ async def get_scene_context(
     context_service: MovieContextService = Depends(get_movie_context_service),
 ) -> SceneContextResponse:
     """
-    Retrieves contextual window around a specific scene from ClickHouse memory.
+    Retrieves contextual window around a specific scene from Firestore-backed scene memory.
     """
     effective_window = context_size if context_size is not None else (window if window is not None else 2)
     ctx = await context_service.get_scene_context(
@@ -529,7 +631,7 @@ async def get_scene_context(
     "/{video_id}/context/search",
     response_model=SceneSearchResultsResponse,
     status_code=status.HTTP_200_OK,
-    summary="Search scenes by keywords in ClickHouse memory",
+    summary="Search scenes by keywords in Firestore scene memory",
     description="Performs keyword search across scene summaries, visual descriptions, locations, actions, and transcripts.",
 )
 async def search_movie_scenes(
@@ -540,7 +642,7 @@ async def search_movie_scenes(
     context_service: MovieContextService = Depends(get_movie_context_service),
 ) -> SceneSearchResultsResponse:
     """
-    Searches movie scenes using ClickHouse memory.
+    Searches movie scenes using Firestore-backed scene memory.
     """
     effective_query = query or q or ""
     logger.info(f"Searching scenes: video_id={video_id}, query='{effective_query}'")
@@ -560,7 +662,7 @@ async def search_movie_scenes(
     response_model=CharacterScenesResponse,
     status_code=status.HTTP_200_OK,
     summary="Get all scenes featuring a character",
-    description="Queries ClickHouse memory to find chronological scenes where a character appears.",
+    description="Queries Firestore-backed scene memory to find chronological scenes where a character appears.",
 )
 @router.get(
     "/{video_id}/characters/{character_name}/scenes",
@@ -574,7 +676,7 @@ async def get_character_history(
     context_service: MovieContextService = Depends(get_movie_context_service),
 ) -> CharacterScenesResponse:
     """
-    Retrieves character history across all scenes from ClickHouse memory.
+    Retrieves character history across all scenes from Firestore-backed scene memory.
     """
     logger.info(f"Fetching character history: video_id={video_id}, character='{character_name}'")
     scenes = await context_service.get_character_history(
@@ -593,7 +695,7 @@ async def get_character_history(
     response_model=TimelineRangeScenesResponse,
     status_code=status.HTTP_200_OK,
     summary="Get scenes in a timeline range",
-    description="Queries ClickHouse memory for all scenes overlapping the specified millisecond timeline range.",
+    description="Queries Firestore-backed scene memory for all scenes overlapping the specified millisecond timeline range.",
 )
 async def get_scenes_in_range(
     video_id: str,
@@ -602,7 +704,7 @@ async def get_scenes_in_range(
     context_service: MovieContextService = Depends(get_movie_context_service),
 ) -> TimelineRangeScenesResponse:
     """
-    Retrieves scenes within a timestamp window from ClickHouse memory.
+    Retrieves scenes within a timestamp window from Firestore-backed scene memory.
     """
     logger.info(f"Fetching range scenes: video_id={video_id}, range=[{start_ms}ms, {end_ms}ms]")
     scenes = await context_service.get_scenes_in_range(

@@ -3,6 +3,7 @@ import json
 import asyncio
 import subprocess
 from datetime import datetime, timezone
+import shutil
 from typing import Optional, Dict, Any
 
 from app.config.settings import settings
@@ -203,12 +204,46 @@ class SourceMediaCacheService:
         if not source_url:
             raise SourceMediaCacheError(f"Video '{video_id}' has no source_url configured.")
 
+        # Check if the source needs yt-dlp or direct download
+        is_youtube = "youtube.com" in source_url or "youtu.be" in source_url or "youtube-nocookie.com" in source_url
+
         # 3. Download media to temp local working path
         os.makedirs(os.path.dirname(target_path), exist_ok=True)
         try:
-            await asyncio.to_thread(self._download_via_ytdlp_sync, source_url, target_path)
+            if is_youtube:
+                await asyncio.to_thread(self._download_via_ytdlp_sync, source_url, target_path)
+            elif "storage.googleapis.com" in source_url:
+                # Direct GCS private bucket link — pull securely via storage service credentials
+                logger.info(f"[SourceMediaCacheService] Sourcing from GCS URL: {source_url}")
+                try:
+                    from urllib.parse import urlparse
+                    parsed = urlparse(source_url)
+                    path_parts = parsed.path.lstrip("/").split("/")
+                    if len(path_parts) >= 2:
+                        object_key = "/".join(path_parts[1:])
+                        # Pull using authenticated GCS provider
+                        local_downloaded = await asyncio.to_thread(self.storage.download_if_needed, object_key)
+                        if os.path.exists(local_downloaded) and local_downloaded != target_path:
+                            shutil.copy2(local_downloaded, target_path)
+                    else:
+                        raise ValueError("Invalid GCS path structure")
+                except Exception as gcs_err:
+                    logger.error(f"[SourceMediaCacheService] GCS secure retrieval failed: {gcs_err}")
+                    raise
+            else:
+                logger.info(f"[SourceMediaCacheService] Direct downloading direct video: {source_url[:80]}...")
+                if source_url.startswith("http"):
+                    import httpx
+                    async with httpx.AsyncClient(timeout=600.0) as client:
+                        async with client.stream("GET", source_url) as r:
+                            r.raise_for_status()
+                            with open(target_path, "wb") as f:
+                                async for chunk in r.aiter_bytes():
+                                    f.write(chunk)
+                else:
+                    await asyncio.to_thread(shutil.copy2, source_url, target_path)
         except Exception as e:
-            logger.warning(f"[SourceMediaCacheService] Download from '{source_url}' failed ({e}). Checking synthetic fallback...")
+            logger.warning(f"[SourceMediaCacheService] Direct download from '{source_url}' failed ({e}). Checking synthetic fallback...")
             dur_sec = max(5, int((video_rec.duration_ms or 30000) / 1000))
             await asyncio.to_thread(self._generate_synthetic_test_video_sync, target_path, dur_sec)
 

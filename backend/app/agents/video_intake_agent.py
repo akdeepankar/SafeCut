@@ -15,6 +15,7 @@ from app.services.caption_service import CaptionService, CaptionResult
 from app.services.audio_service import AudioService
 from app.services.speech_to_text_service import ISpeechToTextService, GoogleCloudSpeechToTextService
 from app.services.transcript_normalizer import TranscriptNormalizer
+from app.services.media_storage_service import MediaStorageService
 from app.core.exceptions import (
     VideoNotFoundError,
     TranscriptionError,
@@ -60,6 +61,7 @@ class VideoIntakeAgent(BaseAgent):
         audio_service: Optional[AudioService] = None,
         speech_service: Optional[ISpeechToTextService] = None,
         normalizer: Optional[TranscriptNormalizer] = None,
+        media_storage_service: Optional[MediaStorageService] = None,
         name: str = "VideoIntakeAgent",
         model: Optional[str] = None,
     ) -> None:
@@ -70,6 +72,7 @@ class VideoIntakeAgent(BaseAgent):
         self.audio_service = audio_service or AudioService()
         self.speech_service = speech_service or GoogleCloudSpeechToTextService()
         self.normalizer = normalizer or TranscriptNormalizer()
+        self.media_storage_service = media_storage_service
         self.system_prompt = SYSTEM_PROMPT
 
     async def run(
@@ -175,7 +178,23 @@ class VideoIntakeAgent(BaseAgent):
                         await res
 
                 try:
-                    async with self.audio_service.extract_speech_audio(video_record.source_url, video_id) as audio_path:
+                    # Prefer GCS-stored copy over re-downloading from source URL
+                    audio_source = video_record.source_url
+                    if video_record.object_path and self.media_storage_service:
+                        try:
+                            local_path = self.media_storage_service.download_if_needed(video_record.object_path)
+                            logger.info(
+                                f"[{self.name}] Using GCS-staged local copy for audio extraction: "
+                                f"{local_path} (video_id={video_id})"
+                            )
+                            audio_source = local_path
+                        except Exception as gcs_err:
+                            logger.warning(
+                                f"[{self.name}] GCS download failed for video_id={video_id}, "
+                                f"falling back to source URL: {gcs_err}"
+                            )
+
+                    async with self.audio_service.extract_speech_audio(audio_source, video_id) as audio_path:
                         stt_result = await self.speech_service.transcribe_audio(audio_path=audio_path)
 
                     logger.info(
@@ -198,6 +217,7 @@ class VideoIntakeAgent(BaseAgent):
                         message=f"Audio transcription fallback failed: {stt_err}",
                         details={"video_id": video_id, "error": str(stt_err)},
                     ) from stt_err
+
 
             # 5. Persist transcript in repository
             saved_transcript = await self.transcript_repository.save(transcript)

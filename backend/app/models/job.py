@@ -44,18 +44,24 @@ class SafeCutJobConfig(BaseModel):
         default_factory=lambda: {
             PipelineStage.IMPORT.value: 5,
             PipelineStage.SOURCE_MEDIA.value: 5,
-            PipelineStage.TRANSCRIPTION.value: 15,
-            PipelineStage.SCENE_ANALYSIS.value: 15,
+            PipelineStage.POLICY_RESEARCH.value: 10,
+            PipelineStage.VIDEO_UNDERSTANDING.value: 30,
+            PipelineStage.TRANSCRIPTION.value: 10,
+            PipelineStage.SCENE_ANALYSIS.value: 10,
             PipelineStage.INDEXING.value: 5,
-            PipelineStage.CONTENT_DETECTION.value: 20,
+            PipelineStage.CONTENT_DETECTION.value: 15,
             PipelineStage.NARRATIVE_ANALYSIS.value: 10,
-            PipelineStage.ADAPTATION_PLANNING.value: 10,
+            PipelineStage.ADAPTATION_PLANNING.value: 15,
             PipelineStage.REVIEW.value: 0,
-            PipelineStage.ADAPTATION_EXECUTION.value: 10,
-            PipelineStage.VALIDATION.value: 0,
-            PipelineStage.FINAL_RENDER.value: 5,
+            PipelineStage.ADAPTATION_EXECUTION.value: 20,
+            PipelineStage.VALIDATION.value: 5,
+            PipelineStage.FINAL_RENDER.value: 10,
         }
     )
+    country: Optional[str] = "India"
+    release_type: Optional[str] = "STREAMING"
+    audience: Optional[str] = "FAMILY"
+    policy_id: Optional[str] = None  # MarketPolicy ID to use for this job
 
 
 class JobStageState(BaseModel):
@@ -242,6 +248,10 @@ class CreateJobRequest(BaseModel):
     visual_model: Optional[str] = None
     require_review_for_visual: Optional[bool] = None
     detection_config: Optional[DetectionConfig] = None
+    country: Optional[str] = None
+    release_type: Optional[str] = None
+    audience: Optional[str] = None
+    policy_id: Optional[str] = None  # Optional market policy to apply
 
 
 class CreateJobResponse(BaseModel):

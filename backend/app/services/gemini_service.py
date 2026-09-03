@@ -138,47 +138,105 @@ class GeminiSceneAnalysisService:
 
         contents.append(prompt)
 
-        try:
-            response = client.models.generate_content(
-                model=self.model_name,
-                contents=contents,
-                config=types.GenerateContentConfig(
-                    system_instruction=SCENE_SYSTEM_PROMPT,
-                    response_mime_type="application/json",
-                    response_schema=SceneAnalysisPayload,
-                    temperature=0.2,
-                ),
-            )
+        import time
+        import random
+        max_attempts = 3
+        attempt = 0
+        last_error = None
 
-            response_text = response.text.strip()
-            parsed_data = json.loads(response_text)
-            payload = SceneAnalysisPayload.model_validate(parsed_data)
+        logger.info(f"[SceneUnderstanding] Analyzing {scene_id} ({start_ms}-{end_ms}ms)")
 
-            return Scene(
-                scene_id=scene_id,
-                video_id=video_id,
-                start_ms=start_ms,
-                end_ms=end_ms,
-                summary=payload.summary,
-                characters=payload.characters,
-                location=payload.location,
-                actions=payload.actions,
-                dialogue_segment_ids=dialogue_segment_ids,
-                transcript=transcript_text,
-                emotional_tone=payload.emotional_tone,
-                narrative_purpose=payload.narrative_purpose,
-                visual_description=payload.visual_description,
-                important_objects=payload.important_objects,
-                continues_previous_scene=payload.continues_previous_scene,
-                confidence=payload.confidence,
-            )
+        while attempt < max_attempts:
+            attempt += 1
+            try:
+                response = client.models.generate_content(
+                    model=self.model_name,
+                    contents=contents,
+                    config=types.GenerateContentConfig(
+                        system_instruction=SCENE_SYSTEM_PROMPT,
+                        response_mime_type="application/json",
+                        response_schema=SceneAnalysisPayload,
+                        temperature=0.2,
+                    ),
+                )
 
-        except Exception as e:
-            logger.error(f"Gemini Vertex AI scene analysis failed for {scene_id} ({start_ms}-{end_ms}ms): {e}")
-            raise SceneAnalysisError(
-                message=f"Gemini scene analysis failed for scene {scene_id}: {str(e)}",
-                details={"video_id": video_id, "scene_id": scene_id, "error": str(e)},
-            ) from e
+                response_text = response.text.strip()
+                parsed_data = json.loads(response_text)
+                payload = SceneAnalysisPayload.model_validate(parsed_data)
+
+                logger.info(f"[SceneUnderstanding] Completed {scene_id}")
+
+                return Scene(
+                    scene_id=scene_id,
+                    video_id=video_id,
+                    start_ms=start_ms,
+                    end_ms=end_ms,
+                    summary=payload.summary,
+                    characters=payload.characters,
+                    location=payload.location,
+                    actions=payload.actions,
+                    dialogue_segment_ids=dialogue_segment_ids,
+                    transcript=transcript_text,
+                    emotional_tone=payload.emotional_tone,
+                    narrative_purpose=payload.narrative_purpose,
+                    visual_description=payload.visual_description,
+                    important_objects=payload.important_objects,
+                    continues_previous_scene=payload.continues_previous_scene,
+                    confidence=payload.confidence,
+                )
+
+            except Exception as e:
+                last_error = e
+                err_str = str(e).lower()
+                
+                # Check status codes
+                status_code = None
+                if hasattr(e, "code"):
+                    status_code = getattr(e, "code")
+                elif hasattr(e, "status_code"):
+                    status_code = getattr(e, "status_code")
+
+                # Detect if the error is transient
+                is_transient = False
+                if status_code in (429, 500, 502, 503, 504):
+                    is_transient = True
+                else:
+                    transient_indicators = [
+                        "remote protocol error",
+                        "connection reset",
+                        "connect error",
+                        "timeout",
+                        "server disconnected",
+                        "rate limit",
+                        "quota",
+                        "exhausted",
+                        "internal server error",
+                        "bad gateway",
+                        "service unavailable",
+                        "gateway timeout"
+                    ]
+                    is_transient = any(indicator in err_str for indicator in transient_indicators)
+
+                if is_transient and attempt < max_attempts:
+                    # Exponential backoff: attempt 1 -> 1-2s, attempt 2 -> 2-4s + jitter
+                    sleep_dur = (2 ** (attempt - 1)) + random.uniform(0.1, 1.0)
+                    logger.warning(
+                        f"[Gemini] Attempt {attempt}/{max_attempts} failed: {e}. "
+                        f"Retrying scene {scene_id} in {sleep_dur:.2f}s..."
+                    )
+                    time.sleep(sleep_dur)
+                else:
+                    # Permanent error or exhausted attempts
+                    logger.error(
+                        f"[Gemini] Attempt {attempt}/{max_attempts} failed permanently or exhausted: {e}"
+                    )
+                    break
+
+        # If we exited the loop without returning, raise SceneAnalysisError
+        raise SceneAnalysisError(
+            message=f"Gemini scene analysis failed for scene {scene_id}: {str(last_error)}",
+            details={"video_id": video_id, "scene_id": scene_id, "error": str(last_error)},
+        ) from last_error
 
     async def analyze_scene(
         self,

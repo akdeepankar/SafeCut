@@ -169,11 +169,18 @@ class TranscriptNormalizer:
         for idx, seg in enumerate(normalized_segments):
             seg.segment_id = f"seg_{idx + 1:03d}"
 
-        # Rejection of empty transcript
+        # Handle empty transcripts (e.g., silent videos, music-only, or no speech detected)
         if not normalized_segments:
-            raise TranscriptionError(
-                f"Transcription produced an empty result for video {video_id}. "
-                "No speech or caption text could be extracted."
+            logger.info(f"[Normalizer] No speech detected for video {video_id}. Creating empty/silent placeholder segment.")
+            normalized_segments.append(
+                TranscriptSegment(
+                    segment_id="seg_001",
+                    start_ms=0,
+                    end_ms=1000,
+                    text="[Silent Video / No Speech Detected]",
+                    words=[],
+                    speaker="narrator",
+                )
             )
 
         lang_code = language.strip().lower() if language else "en"

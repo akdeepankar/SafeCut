@@ -49,7 +49,9 @@ class Settings(BaseSettings):
     GCP_PROJECT_ID: Optional[str] = None
     GCP_LOCATION: Optional[str] = None
     GEMINI_LOCATION: str = "global"
-    GEMINI_MODEL: str = "gemini-3.5-flash"
+    GEMINI_MODEL: str = "gemini-3.7-flash"
+    SAFECUT_VIDEO_MODEL: str = "gemini-3.7-flash"
+    VIDEO_ANALYSIS_MODE: str = "agentic"  # "agentic" or "legacy"
     GOOGLE_APPLICATION_CREDENTIALS: str = ""
 
     # Firestore Configuration
@@ -83,35 +85,6 @@ class Settings(BaseSettings):
     STT_SAMPLE_RATE_HERTZ: int = 16000
     STT_ENABLE_AUTOMATIC_PUNCTUATION: bool = True
 
-    # ClickHouse Cloud Configuration
-    CLICKHOUSE_HOST: str = "tlr5njnac8.asia-northeast1.gcp.clickhouse.cloud"
-    CLICKHOUSE_PORT: int = 8443
-    CLICKHOUSE_HTTP_PORT: int = 8443
-    CLICKHOUSE_USER: str = "default"
-    CLICKHOUSE_PASSWORD: str = ""
-    CLICKHOUSE_DATABASE: str = "default"
-    CLICKHOUSE_DB: Optional[str] = None
-    CLICKHOUSE_SECURE: bool = True
-
-    @property
-    def clickhouse_host(self) -> str:
-        return self.CLICKHOUSE_HOST
-
-    @property
-    def clickhouse_user(self) -> str:
-        return self.CLICKHOUSE_USER
-
-    @property
-    def clickhouse_password(self) -> str:
-        return self.CLICKHOUSE_PASSWORD
-
-    @property
-    def clickhouse_database(self) -> str:
-        return self.CLICKHOUSE_DATABASE or self.CLICKHOUSE_DB or "default"
-
-    @property
-    def clickhouse_secure(self) -> bool:
-        return self.CLICKHOUSE_SECURE
 
     # Media & Storage Configuration
     MEDIA_STORAGE_PROVIDER: str = "gcs"  # Can be "local" or "gcs"
@@ -128,12 +101,20 @@ class Settings(BaseSettings):
     VISUAL_GENERATION_PROVIDER: str = "vertex_ai_veo"
     VISUAL_GENERATION_MODEL: str = "veo-3.1-generate-001"
     VISUAL_GENERATION_FALLBACK_MODELS: List[str] = Field(
-        default_factory=lambda: ["veo-3.1-fast-generate-001"]
+        default_factory=lambda: ["veo-3.1-generate-preview", "veo-3.1-fast-generate-001"]
     )
-    ALLOW_SYNTHETIC_VISUAL_FALLBACK: bool = False
+    ALLOW_SYNTHETIC_VISUAL_FALLBACK: bool = True
     VISUAL_GENERATION_POLL_INTERVAL_SECONDS: int = 5
     VISUAL_GENERATION_TIMEOUT_SECONDS: int = 300
     VISUAL_REFINEMENT_THRESHOLD_MS: int = 5000
+
+    # Parallel Search API Configuration
+    PARALLEL_API_KEY: str = ""
+    POLICY_RESEARCH_TTL_HOURS: int = 24
+
+    @property
+    def parallel_api_key(self) -> str:
+        return self.PARALLEL_API_KEY
 
 
 settings = Settings()

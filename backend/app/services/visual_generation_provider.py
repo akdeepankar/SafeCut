@@ -331,8 +331,8 @@ class VertexAIVeoGenerationProvider(IVisualGenerationProvider):
         )
         last_frame_path = (
             request.last_frame_path
-            if request.generation_mode == "FIRST_AND_LAST_FRAME"
-            else None
+            or request.reference_frames.get("end")
+            or request.reference_frames.get("after")
         )
 
         first_frame_img = None
@@ -366,16 +366,22 @@ class VertexAIVeoGenerationProvider(IVisualGenerationProvider):
                 )
 
         # 3. Determine Candidate Generation Modes
-        requested_mode = (request.generation_mode or "FIRST_FRAME_ONLY").upper()
+        requested_mode = (request.generation_mode or "FIRST_AND_LAST_FRAME").upper()
         modes_to_try = []
 
-        if requested_mode == "FIRST_AND_LAST_FRAME" and first_frame_img is not None and last_frame_img is not None:
+        if first_frame_img is not None and last_frame_img is not None:
             modes_to_try.append("FIRST_AND_LAST_FRAME")
             modes_to_try.append("FIRST_FRAME_ONLY")
+            if ref_image_objs:
+                modes_to_try.append("REFERENCE_IMAGES")
         elif requested_mode == "FIRST_FRAME_ONLY" and first_frame_img is not None:
             modes_to_try.append("FIRST_FRAME_ONLY")
+            if ref_image_objs:
+                modes_to_try.append("REFERENCE_IMAGES")
         elif requested_mode == "REFERENCE_IMAGES" and ref_image_objs:
             modes_to_try.append("REFERENCE_IMAGES")
+            if first_frame_img is not None:
+                modes_to_try.append("FIRST_FRAME_ONLY")
         else:
             if first_frame_img is not None:
                 modes_to_try.append("FIRST_FRAME_ONLY")
@@ -386,6 +392,9 @@ class VertexAIVeoGenerationProvider(IVisualGenerationProvider):
 
         # 4. Candidate Real Models List
         candidate_models = [self.model_name]
+        for candidate in ["veo-3.1-generate-preview", "veo-3.1-generate-001"]:
+            if candidate not in candidate_models:
+                candidate_models.append(candidate)
         if self.fallback_models:
             for fm in self.fallback_models:
                 if fm and fm not in candidate_models:
@@ -405,12 +414,12 @@ class VertexAIVeoGenerationProvider(IVisualGenerationProvider):
                 elif mode == "FIRST_FRAME_ONLY":
                     input_images_count = 1 if first_frame_img is not None else 0
                 elif mode == "REFERENCE_IMAGES":
-                    input_images_count = len(ref_image_objs) + (1 if first_frame_img is not None else 0)
+                    input_images_count = len(ref_image_objs)
 
                 logger.info(
                     f"[Veo]\nmode={mode}\nmodel={model}\nlocation={self.location}\nduration={duration_sec}s\ninput_images_count={input_images_count}"
                 )
-                if mode in ("FIRST_FRAME_ONLY", "FIRST_AND_LAST_FRAME", "REFERENCE_IMAGES") and first_frame_meta:
+                if mode in ("FIRST_FRAME_ONLY", "FIRST_AND_LAST_FRAME") and first_frame_meta:
                     logger.info(
                         f"[Veo]\nmode={mode}\nimage={first_frame_meta['filename']}\nmime={first_frame_meta['mime_type']}\nbytes={first_frame_meta['size_bytes']}"
                     )
@@ -454,7 +463,6 @@ class VertexAIVeoGenerationProvider(IVisualGenerationProvider):
                         operation = client.models.generate_videos(
                             model=model,
                             prompt=request.generation_prompt,
-                            image=first_frame_img,
                             config=config,
                         )
                     else:  # TEXT_ONLY
@@ -549,14 +557,18 @@ class VertexAIVeoGenerationProvider(IVisualGenerationProvider):
                 logger.error(
                     f"[VertexAIVeoProvider] Veo generation failed (model={self.model_name}, location={self.location}): {e}"
                 )
-                if self.allow_synthetic_fallback and self.fallback:
+                if self.allow_synthetic_fallback:
+                    if not self.fallback:
+                        self.fallback = SyntheticVisualGenerationProvider()
                     logger.warning(
                         "[VertexAIVeoProvider] Falling back to synthetic provider (ALLOW_SYNTHETIC_VISUAL_FALLBACK=True)."
                     )
                     return await self.fallback.generate_video(request, attempt, output_path)
                 raise
 
-        if self.allow_synthetic_fallback and self.fallback:
+        if self.allow_synthetic_fallback:
+            if not self.fallback:
+                self.fallback = SyntheticVisualGenerationProvider()
             logger.warning(
                 "[VertexAIVeoProvider] Client initialization failed. Falling back to synthetic provider (ALLOW_SYNTHETIC_VISUAL_FALLBACK=True)."
             )

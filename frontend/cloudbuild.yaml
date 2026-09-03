@@ -1,0 +1,45 @@
+steps:
+  # Build the Docker image with Firebase env vars baked in at build time
+  - name: 'gcr.io/cloud-builders/docker'
+    args:
+      - 'build'
+      - '--build-arg'
+      - 'NEXT_PUBLIC_FIREBASE_API_KEY=AIzaSyDwUnRIMmVZOX2E8fg6s8GlttS1qiFEdVA'
+      - '--build-arg'
+      - 'NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=insight-live-app.firebaseapp.com'
+      - '--build-arg'
+      - 'NEXT_PUBLIC_FIREBASE_PROJECT_ID=insight-live-app'
+      - '--build-arg'
+      - 'NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=insight-live-app.firebasestorage.app'
+      - '--build-arg'
+      - 'NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=562529372315'
+      - '--build-arg'
+      - 'NEXT_PUBLIC_FIREBASE_APP_ID=1:562529372315:web:eda758ab8b0265dac45e3e'
+      - '-t'
+      - 'gcr.io/insight-live-app/safecut-frontend:latest'
+      - '.'
+
+  # Push the image
+  - name: 'gcr.io/cloud-builders/docker'
+    args: ['push', 'gcr.io/insight-live-app/safecut-frontend:latest']
+
+  # Deploy to Cloud Run
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: gcloud
+    args:
+      - 'run'
+      - 'deploy'
+      - 'safecut-frontend'
+      - '--image'
+      - 'gcr.io/insight-live-app/safecut-frontend:latest'
+      - '--region'
+      - 'us-central1'
+      - '--platform'
+      - 'managed'
+      - '--allow-unauthenticated'
+
+images:
+  - 'gcr.io/insight-live-app/safecut-frontend:latest'
+
+options:
+  logging: CLOUD_LOGGING_ONLY

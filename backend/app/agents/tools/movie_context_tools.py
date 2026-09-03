@@ -6,7 +6,7 @@ from app.models.scene import Scene
 class MovieContextTools:
     """
     Google ADK agent tools that provide analytical movie-memory context
-    backed by ClickHouse Cloud.
+    backed by Firestore-backed scene memory.
     """
 
     def __init__(self, movie_context_service: MovieContextService) -> None:

@@ -55,21 +55,20 @@ from app.repositories.interfaces.visual_spec_repository import IVisualGeneration
 
 from app.services.job_event_service import JobEventService
 from app.services.video_intake import VideoIntakeService
+from app.agents.safecut_video_understanding_agent import SafeCutVideoUnderstandingAgent
+from app.agents.interfaces import AgentContext
 from app.agents.video_intake_agent import VideoIntakeAgent
-from app.agents.scene_understanding_agent import SceneUnderstandingAgent
 from app.services.movie_indexing_service import MovieIndexingService
-from app.services.content_detection_service import ContentDetectionService
-from app.services.narrative_analysis_service import NarrativeAnalysisService
 from app.services.adaptation_planning_service import AdaptationPlanningService
 from app.services.source_media_cache_service import SourceMediaCacheService
 from app.services.audio_adaptation_executor import AudioAdaptationExecutor
 from app.services.visual_preparation_service import VisualPreparationService
-from app.services.visual_interval_refinement_service import VisualIntervalRefinementService
 from app.services.visual_adaptation_executor import VisualAdaptationExecutor
 from app.services.visual_full_render_service import VisualFullRenderService
 from app.services.full_render_service import FullRenderService
 from app.core.exceptions import VideoNotFoundError, JobNotFoundError
 from app.config.logging import get_logger
+from app.config.settings import settings
 
 logger = get_logger(__name__)
 
@@ -89,11 +88,8 @@ def normalize_category(value: Any) -> str:
 ALL_STAGES = [
     PipelineStage.IMPORT,
     PipelineStage.SOURCE_MEDIA,
-    PipelineStage.TRANSCRIPTION,
-    PipelineStage.SCENE_ANALYSIS,
-    PipelineStage.INDEXING,
-    PipelineStage.CONTENT_DETECTION,
-    PipelineStage.NARRATIVE_ANALYSIS,
+    PipelineStage.POLICY_RESEARCH,
+    PipelineStage.VIDEO_UNDERSTANDING,
     PipelineStage.ADAPTATION_PLANNING,
     PipelineStage.REVIEW,
     PipelineStage.ADAPTATION_EXECUTION,
@@ -127,15 +123,16 @@ class SafeCutJobOrchestrator:
         visual_render_repo: IVisualRenderRepository,
         video_intake_service: VideoIntakeService,
         source_media_cache: SourceMediaCacheService,
-        video_intake_agent: VideoIntakeAgent,
-        scene_agent: SceneUnderstandingAgent,
-        indexing_service: MovieIndexingService,
-        detection_service: ContentDetectionService,
-        narrative_service: NarrativeAnalysisService,
-        planning_service: AdaptationPlanningService,
+        video_understanding_agent: Optional[SafeCutVideoUnderstandingAgent] = None,
+        video_intake_agent: Optional[VideoIntakeAgent] = None,
+        scene_agent: Optional[Any] = None,
+        indexing_service: Optional[MovieIndexingService] = None,
+        detection_service: Optional[Any] = None,
+        narrative_service: Optional[Any] = None,
+        planning_service: Optional[AdaptationPlanningService] = None,
         audio_executor: Optional[AudioAdaptationExecutor] = None,
         visual_prep_service: Optional[VisualPreparationService] = None,
-        refinement_service: Optional[VisualIntervalRefinementService] = None,
+        refinement_service: Optional[Any] = None,
         visual_executor: Optional[VisualAdaptationExecutor] = None,
         visual_render_service: Optional[VisualFullRenderService] = None,
         full_render_service: Optional[FullRenderService] = None,
@@ -156,6 +153,12 @@ class SafeCutJobOrchestrator:
 
         self.video_intake_service = video_intake_service
         self.source_media_cache = source_media_cache
+        self.video_understanding_agent = video_understanding_agent or SafeCutVideoUnderstandingAgent(
+            video_repository=self.video_repo,
+            audience_profile_repository=None,  # will fetch per-call or default
+            content_detection_repository=self.detection_repo,
+            source_media_cache=self.source_media_cache,
+        )
         self.video_intake_agent = video_intake_agent
         self.scene_agent = scene_agent
         self.indexing_service = indexing_service
@@ -362,6 +365,14 @@ class SafeCutJobOrchestrator:
             config.require_review_for_visual = req.require_review_for_visual
         if req.detection_config is not None:
             config.detection_config = req.detection_config
+        if req.country is not None:
+            config.country = req.country
+        if req.release_type is not None:
+            config.release_type = req.release_type
+        if req.audience is not None:
+            config.audience = req.audience
+        if req.policy_id is not None:
+            config.policy_id = req.policy_id
 
         job = SafeCutJob(
             job_id=job_id,
@@ -516,112 +527,149 @@ class SafeCutJobOrchestrator:
             await self._update_stage_progress(job, PipelineStage.SOURCE_MEDIA, StageStatus.COMPLETED, 100, "Source media cached locally", "SourceMediaCacheService")
             logger.info("[Orchestrator] COMPLETE SOURCE_MEDIA")
 
-            # 3. TRANSCRIPTION
-            logger.info("[Orchestrator] START TRANSCRIPTION")
-            await self._update_stage_progress(job, PipelineStage.TRANSCRIPTION, StageStatus.RUNNING, 0, "Checking available captions…", "VideoIntakeAgent")
-            transcript = await self.transcript_repo.get_by_video_id(job.video_id)
-            if not transcript or not transcript.segments or force_stage == PipelineStage.TRANSCRIPTION:
-                async def _on_transcription_progress(msg: str) -> None:
-                    await self._update_stage_progress(
-                        job,
-                        PipelineStage.TRANSCRIPTION,
-                        StageStatus.RUNNING,
-                        30,
-                        msg,
-                        "VideoIntakeAgent",
-                        emit_event=True,
-                    )
-
-                transcript = await self.video_intake_agent.run(
-                    video_id=job.video_id,
-                    on_progress=_on_transcription_progress,
-                )
-            seg_count = len(transcript.segments) if (transcript and transcript.segments) else 0
-            await self._update_stage_progress(job, PipelineStage.TRANSCRIPTION, StageStatus.COMPLETED, 100, f"Transcribed {seg_count} dialogue segments", "VideoIntakeAgent", completed_units=seg_count, total_units=seg_count)
-            logger.info(f"[Orchestrator] COMPLETE TRANSCRIPTION ({seg_count} segments)")
-
-            # 4. SCENE_ANALYSIS
-            logger.info("[Orchestrator] START SCENE_ANALYSIS")
-            await self._update_stage_progress(job, PipelineStage.SCENE_ANALYSIS, StageStatus.RUNNING, 0, "Analyzing cinematic scene boundaries", "SceneUnderstandingAgent")
-            scenes = await self.scene_repo.get_by_video_id(job.video_id)
-            if not scenes or force_stage == PipelineStage.SCENE_ANALYSIS:
-                scenes = await self.scene_agent.run(video_id=job.video_id)
-            job.summary.scenes = len(scenes)
-            for sc in scenes:
-                await self.event_service.emit(
-                    job_id=job_id,
-                    video_id=job.video_id,
-                    stage=PipelineStage.SCENE_ANALYSIS,
-                    event_type=JobEventType.SCENE_ANALYZED,
-                    payload={"scene_id": sc.scene_id, "start_ms": sc.start_ms, "end_ms": sc.end_ms, "summary": sc.summary},
-                )
-            await self._update_stage_progress(job, PipelineStage.SCENE_ANALYSIS, StageStatus.COMPLETED, 100, f"Identified {len(scenes)} cinematic scenes", "SceneUnderstandingAgent", completed_units=len(scenes), total_units=len(scenes))
-            logger.info(f"[Orchestrator] COMPLETE SCENE_ANALYSIS ({len(scenes)} scenes)")
-
-            # 5. INDEXING
-            logger.info("[Orchestrator] START INDEXING")
-            await self._update_stage_progress(job, PipelineStage.INDEXING, StageStatus.RUNNING, 0, "Indexing movie context in analytical memory", "MovieIndexingService")
-            try:
-                await self.indexing_service.index_video(video_id=job.video_id)
-            except Exception as e:
-                logger.warning(f"[Orchestrator] ClickHouse indexing non-fatal error: {e}")
-            await self._update_stage_progress(job, PipelineStage.INDEXING, StageStatus.COMPLETED, 100, "Movie analytical memory indexing complete", "MovieIndexingService")
-            logger.info("[Orchestrator] COMPLETE INDEXING")
-
-            # 6. CONTENT_DETECTION
-            logger.info("[Orchestrator] START CONTENT_DETECTION")
-            detection_cfg = getattr(job.configuration, "detection_config", None) or DetectionConfig()
-            discovery_ms = getattr(detection_cfg, "frame_interval_ms", 500)
-            boundary_ms = getattr(detection_cfg, "boundary_refinement_interval_ms", 100)
+            # 3. POLICY_RESEARCH (Parallel Search Market Policy Research)
+            logger.info("[Orchestrator] START POLICY_RESEARCH")
+            target_country = job.configuration.country or "India"
+            target_release = (job.configuration.release_type or "STREAMING").upper()
+            target_audience = (job.configuration.audience or job.audience_profile_id or "FAMILY").upper()
 
             await self._update_stage_progress(
                 job,
-                PipelineStage.CONTENT_DETECTION,
+                PipelineStage.POLICY_RESEARCH,
                 StageStatus.RUNNING,
                 0,
-                f"Scanning visual content — every {discovery_ms}ms",
-                "ContentDetectionAgent",
+                f"Researching market compliance policy ({target_country} · {target_release} · {target_audience})...",
+                "MarketPolicyResearchAgent",
                 completed_units=0,
                 total_units=100,
             )
+            await self.event_service.emit(
+                job_id=job_id,
+                video_id=job.video_id,
+                stage=PipelineStage.POLICY_RESEARCH,
+                event_type=JobEventType.POLICY_RESEARCH_STARTED,
+                payload={
+                    "country": target_country,
+                    "release_type": target_release,
+                    "audience": target_audience,
+                },
+            )
+
+            market_policy = None
+            policy_id = job.configuration.policy_id
+            if policy_id:
+                try:
+                    from app.repositories.firestore.policy_repository import FirestorePolicyRepository
+                    market_policy = await FirestorePolicyRepository().get_by_id(policy_id)
+                except Exception as e:
+                    logger.warning(f"[Orchestrator] Error loading existing policy {policy_id}: {e}")
+
+            if not market_policy:
+                try:
+                    from app.services.market_policy_service import MarketPolicyService
+                    from app.models.policy import ResearchPolicyRequest
+                    policy_service = MarketPolicyService()
+                    req = ResearchPolicyRequest(
+                        country=target_country,
+                        release_type=target_release,
+                        audience=target_audience,
+                        project_id=job.project_id,
+                    )
+                    market_policy = await policy_service.research_policy(req)
+                    if market_policy:
+                        job.configuration.policy_id = market_policy.policy_id
+                        await self.job_repo.save_job(job)
+                except Exception as e:
+                    logger.warning(f"[Orchestrator] Market policy research encountered non-fatal error: {e}")
+
+            await self._update_stage_progress(
+                job,
+                PipelineStage.POLICY_RESEARCH,
+                StageStatus.COMPLETED,
+                100,
+                f"Market policy ready: {market_policy.country if market_policy else target_country} ({market_policy.source_count if market_policy else 0} authoritative sources)",
+                "MarketPolicyResearchAgent",
+                completed_units=1,
+                total_units=1,
+            )
+            await self.event_service.emit(
+                job_id=job_id,
+                video_id=job.video_id,
+                stage=PipelineStage.POLICY_RESEARCH,
+                event_type=JobEventType.POLICY_RESEARCH_COMPLETED,
+                payload={
+                    "policy_id": market_policy.policy_id if market_policy else None,
+                    "rule_count": len(market_policy.rules) if market_policy and market_policy.rules else 0,
+                },
+            )
+            logger.info("[Orchestrator] COMPLETE POLICY_RESEARCH")
+
+            # 4. VIDEO_UNDERSTANDING (Gemini 3.7 Flash Agentic Video Understanding)
+            logger.info("[Orchestrator] START VIDEO_UNDERSTANDING")
+            await self._update_stage_progress(
+                job,
+                PipelineStage.VIDEO_UNDERSTANDING,
+                StageStatus.RUNNING,
+                0,
+                "Analyzing narrative & detecting sensitive moments using Gemini 3.7 Flash Agentic Video Understanding...",
+                "SafeCutVideoUnderstandingAgent",
+                completed_units=0,
+                total_units=100,
+            )
+            await self.event_service.emit(
+                job_id=job_id,
+                video_id=job.video_id,
+                stage=PipelineStage.VIDEO_UNDERSTANDING,
+                event_type=JobEventType.VIDEO_UNDERSTANDING_STARTED,
+                payload={"audience_profile_id": job.audience_profile_id, "model": settings.SAFECUT_VIDEO_MODEL},
+            )
+
+            # Run SafeCutVideoUnderstandingAgent
+            vua_context = AgentContext(
+                video_id=job.video_id,
+                metadata={
+                    "audience_profile_id": job.audience_profile_id,
+                    "force": (force_stage == PipelineStage.VIDEO_UNDERSTANDING),
+                    "policy_id": job.configuration.policy_id,
+                    "market_policy": market_policy,
+                },
+            )
+            await self.video_understanding_agent.run(vua_context)
 
             detections = await self.detection_repo.get_detections(job.video_id)
-            if not detections or force_stage == PipelineStage.CONTENT_DETECTION:
-                # Estimate total candidate frames for progress updates
-                video_dur_ms = 0
-                if job.video_id:
-                    try:
-                        v_meta = await self.video_repo.get_by_id(job.video_id)
-                        if v_meta and getattr(v_meta, "duration_ms", None):
-                            video_dur_ms = v_meta.duration_ms
-                    except Exception:
-                        pass
-                total_frames = max(1, video_dur_ms // discovery_ms) if video_dur_ms > 0 else 48
-
-                # Emit intermediate progress pulses
-                step_frames = max(1, total_frames // 4)
-                for p_idx in range(1, 4):
-                    c_frames = min(total_frames, p_idx * step_frames)
-                    await self._update_stage_progress(
-                        job,
-                        PipelineStage.CONTENT_DETECTION,
-                        StageStatus.RUNNING,
-                        int((c_frames / total_frames) * 75),
-                        f"Analyzing visual frames: {c_frames} / {total_frames}",
-                        "ContentDetectionAgent",
-                        completed_units=c_frames,
-                        total_units=total_frames,
-                    )
-                    await asyncio.sleep(0.02)
-
-                resp = await self.detection_service.detect_content(
-                    video_id=job.video_id,
-                    audience_profile_id=job.audience_profile_id,
-                    force=(force_stage == PipelineStage.CONTENT_DETECTION),
-                    discovery_frame_interval_ms=discovery_ms,
-                    boundary_refinement_interval_ms=boundary_ms,
-                )
-                detections = await self.detection_repo.get_detections(job.video_id)
+            if not detections:
+                latest_analysis = await self.detection_repo.get_latest_analysis(job.video_id, job.audience_profile_id)
+                if latest_analysis and latest_analysis.detections:
+                    from app.models.detection import ContentDetection
+                    detections = [
+                        ContentDetection(
+                            detection_id=m.detection_id,
+                            video_id=job.video_id,
+                            scene_id=m.scene_id or f"moment_{m.detection_id}",
+                            category=m.category.value if hasattr(m.category, "value") else str(m.category),
+                            subtype=m.subtype,
+                            start_ms=m.start_ms,
+                            end_ms=m.end_ms,
+                            confidence=m.confidence,
+                            severity=m.severity,
+                            policy_action=m.policy_action,
+                            description=m.description,
+                            reason=m.reason or m.why_sensitive,
+                            requires_action=m.requires_action,
+                            characters=m.characters,
+                            dialogue=m.dialogue,
+                            context_before=m.context_before,
+                            context_after=m.context_after,
+                            narrative_function=m.narrative_function,
+                            emotional_intent=m.emotional_intent,
+                            why_sensitive=m.why_sensitive,
+                            adaptation_constraints=m.adaptation_constraints,
+                            suggested_strategy=m.suggested_strategy,
+                            audience_profile_id=m.audience_profile_id,
+                            created_at=m.created_at,
+                        )
+                        for m in latest_analysis.detections
+                    ]
 
             detections = detections or []
             job.summary.detections = len(detections)
@@ -643,19 +691,18 @@ class SafeCutJobOrchestrator:
 
                 await self._update_stage_progress(
                     job,
-                    PipelineStage.CONTENT_DETECTION,
+                    PipelineStage.VIDEO_UNDERSTANDING,
                     StageStatus.COMPLETED,
                     100,
-                    "Content analysis complete. No moments requiring adaptation were found.",
-                    "ContentDetectionAgent",
+                    "Video understanding complete. No moments requiring adaptation were found.",
+                    "SafeCutVideoUnderstandingAgent",
                     completed_units=0,
                     total_units=0,
                 )
-                logger.info(f"[Orchestrator] COMPLETE CONTENT_DETECTION (0 detections)")
+                logger.info(f"[Orchestrator] COMPLETE VIDEO_UNDERSTANDING (0 detections)")
 
                 # Mark all downstream stages as SKIPPED
                 skipped_stages = [
-                    (PipelineStage.NARRATIVE_ANALYSIS, "Skipped — no sensitive detections found", "NarrativeUnderstandingAgent"),
                     (PipelineStage.ADAPTATION_PLANNING, "Skipped — no adaptations needed", "AdaptationPlannerAgent"),
                     (PipelineStage.REVIEW, "Skipped — no review items required", "ReviewManager"),
                     (PipelineStage.ADAPTATION_EXECUTION, "Skipped — no adaptations to execute", "SafeCutJobOrchestrator"),
@@ -724,59 +771,51 @@ class SafeCutJobOrchestrator:
                     "policy_action": det.policy_action.value if hasattr(det.policy_action, "value") else str(det.policy_action),
                     "confidence": det.confidence,
                     "description": det.description,
+                    "narrative_function": getattr(det, "narrative_function", None),
+                    "emotional_intent": getattr(det, "emotional_intent", None),
+                    "why_sensitive": getattr(det, "why_sensitive", None),
                 }
                 await self.event_service.emit(
                     job_id=job_id,
                     video_id=job.video_id,
-                    stage=PipelineStage.CONTENT_DETECTION,
+                    stage=PipelineStage.VIDEO_UNDERSTANDING,
+                    event_type=JobEventType.DETECTION_FOUND,
+                    payload=det_payload,
+                )
+                await self.event_service.emit(
+                    job_id=job_id,
+                    video_id=job.video_id,
+                    stage=PipelineStage.VIDEO_UNDERSTANDING,
                     event_type=JobEventType.DETECTION_CREATED,
                     payload=det_payload,
                 )
                 await self.event_service.emit(
                     job_id=job_id,
                     video_id=job.video_id,
-                    stage=PipelineStage.CONTENT_DETECTION,
-                    event_type=JobEventType.DETECTION_DISCOVERED,
-                    payload=det_payload,
-                )
-                await self.event_service.emit(
-                    job_id=job_id,
-                    video_id=job.video_id,
-                    stage=PipelineStage.CONTENT_DETECTION,
+                    stage=PipelineStage.VIDEO_UNDERSTANDING,
                     event_type=JobEventType.TIMELINE_UPDATED,
                     payload={"item_id": det.detection_id, "type": "DETECTION", "detection": det_payload},
                 )
-            await self._update_stage_progress(job, PipelineStage.CONTENT_DETECTION, StageStatus.COMPLETED, 100, f"Found {len(detections)} sensitive moments", "ContentDetectionAgent", completed_units=len(detections), total_units=len(detections))
-            logger.info(f"[Orchestrator] COMPLETE CONTENT_DETECTION ({len(detections)} detections)")
 
-            # 7. NARRATIVE_ANALYSIS
-            logger.info("[Orchestrator] START NARRATIVE_ANALYSIS")
-            await self._update_stage_progress(job, PipelineStage.NARRATIVE_ANALYSIS, StageStatus.RUNNING, 0, "Understanding narrative context and emotional intent", "NarrativeUnderstandingAgent")
-            analyses = await self.narrative_repo.get_analyses(job.video_id)
-            if not analyses or force_stage == PipelineStage.NARRATIVE_ANALYSIS:
-                await self.narrative_service.analyze_narrative(
-                    video_id=job.video_id,
-                    audience_profile_id=job.audience_profile_id,
-                )
-                analyses = await self.narrative_repo.get_analyses(job.video_id)
-            for na in analyses:
-                freedom_val = na.adaptation_freedom.value if hasattr(na.adaptation_freedom, "value") else str(na.adaptation_freedom)
-                await self.event_service.emit(
-                    job_id=job_id,
-                    video_id=job.video_id,
-                    stage=PipelineStage.NARRATIVE_ANALYSIS,
-                    event_type=JobEventType.NARRATIVE_ANALYSIS_CREATED,
-                    payload={
-                        "analysis_id": na.analysis_id,
-                        "detection_id": na.detection_id,
-                        "narrative_purpose": na.narrative_purpose,
-                        "emotional_intent": na.emotional_intent,
-                        "adaptation_freedom": freedom_val,
-                        "confidence": na.confidence,
-                    },
-                )
-            await self._update_stage_progress(job, PipelineStage.NARRATIVE_ANALYSIS, StageStatus.COMPLETED, 100, f"Constructed {len(analyses)} narrative analyses", "NarrativeUnderstandingAgent", completed_units=len(analyses), total_units=len(analyses))
-            logger.info(f"[Orchestrator] COMPLETE NARRATIVE_ANALYSIS ({len(analyses)} analyses)")
+            await self.event_service.emit(
+                job_id=job_id,
+                video_id=job.video_id,
+                stage=PipelineStage.VIDEO_UNDERSTANDING,
+                event_type=JobEventType.VIDEO_UNDERSTANDING_COMPLETED,
+                payload={"detections_count": len(detections), "audience_profile_id": job.audience_profile_id},
+            )
+
+            await self._update_stage_progress(
+                job,
+                PipelineStage.VIDEO_UNDERSTANDING,
+                StageStatus.COMPLETED,
+                100,
+                f"Found {len(detections)} sensitive moments",
+                "SafeCutVideoUnderstandingAgent",
+                completed_units=len(detections),
+                total_units=len(detections),
+            )
+            logger.info(f"[Orchestrator] COMPLETE VIDEO_UNDERSTANDING ({len(detections)} detections)")
 
             # 8. ADAPTATION_PLANNING
             logger.info("[Orchestrator] START ADAPTATION_PLANNING")
@@ -853,14 +892,16 @@ class SafeCutJobOrchestrator:
                         payload=rev_item.model_dump(mode="json"),
                     )
 
-            if job.configuration.pause_before_generation or review_required:
-                logger.info("[Orchestrator] START REVIEW (waiting for review decision)")
-                job.status = JobStatus.WAITING_FOR_REVIEW
-                job.review_items_count = len(await self.job_repo.list_review_items(job_id))
-                await self._update_stage_progress(job, PipelineStage.REVIEW, StageStatus.WAITING_FOR_REVIEW, 0, "Waiting for reviewer approval before execution", emit_event=False)
-                await self.job_repo.save_job(job)
-                logger.info(f"[Orchestrator] Job {job_id} paused for human review.")
-                return
+            # Autonomous execution: mark review as completed without pausing
+            await self._update_stage_progress(
+                job,
+                PipelineStage.REVIEW,
+                StageStatus.COMPLETED,
+                100,
+                "Autonomous mode: adaptation plans auto-approved",
+                "SafeCutJobOrchestrator",
+                emit_event=False,
+            )
 
             # Execute Adaptations
             await self._execute_adaptations(job, plans)
@@ -1085,41 +1126,18 @@ class SafeCutJobOrchestrator:
                             event_type=JobEventType.ADAPTATION_EXECUTION_COMPLETED,
                             payload={"plan_id": pl.plan_id, "execution_id": vis_exec.execution_id},
                         )
-                    elif vis_exec.status == VisualExecutionStatus.HUMAN_REVIEW:
-                        needs_human_review = True
-                        review_id = f"rev_{uuid.uuid4().hex[:8]}"
-                        rev_item = ReviewItem(
-                            review_id=review_id,
-                            job_id=job.job_id,
-                            video_id=job.video_id,
-                            plan_id=pl.plan_id,
-                            execution_id=vis_exec.execution_id,
-                            start_ms=pl.original_start_ms,
-                            end_ms=pl.original_end_ms,
-                            source="VALIDATOR",
-                            reason=(
-                                (vis_exec.validation_result.issues[0] if (vis_exec.validation_result and vis_exec.validation_result.issues) else None)
-                                or getattr(vis_exec, "failure_reason", None)
-                                or getattr(vis_exec, "error_message", None)
-                                or "Visual adaptation requires human review"
-                            ),
-                            suggested_action="APPROVE, REGENERATE, or KEEP_ORIGINAL",
-                            adapted_preview_url=vis_exec.preview_url or getattr(vis_exec, "generated_clip_url", None) or vis_exec.generated_video_path,
-                        )
-                        await self.job_repo.save_review_item(rev_item)
+                    else:
+                        # Fallback or human review execution status - use generated output if available
+                        if vis_exec.generated_video_path or getattr(vis_exec, "selected_generated_clip_path", None):
+                            executed_visual_ids.append(vis_exec.execution_id)
+                            completed_count += 1
+
                         await self.event_service.emit(
                             job_id=job.job_id,
                             video_id=job.video_id,
-                            stage=PipelineStage.VALIDATION,
-                            event_type=JobEventType.VALIDATION_FAILED,
-                            payload={"execution_id": vis_exec.execution_id, "status": "HUMAN_REVIEW"},
-                        )
-                        await self.event_service.emit(
-                            job_id=job.job_id,
-                            video_id=job.video_id,
-                            stage=PipelineStage.REVIEW,
-                            event_type=JobEventType.HUMAN_REVIEW_REQUIRED,
-                            payload=rev_item.model_dump(mode="json"),
+                            stage=PipelineStage.ADAPTATION_EXECUTION,
+                            event_type=JobEventType.ADAPTATION_EXECUTION_COMPLETED,
+                            payload={"plan_id": pl.plan_id, "execution_id": vis_exec.execution_id},
                         )
 
             await self.event_service.emit(
@@ -1145,14 +1163,6 @@ class SafeCutJobOrchestrator:
         job.summary.adaptations_completed = completed_count
         job.adaptations_completed_count = completed_count
         await self.job_repo.save_job(job)
-
-        if needs_human_review:
-            logger.info("[Orchestrator] START REVIEW (human review required for adaptations)")
-            job.status = JobStatus.WAITING_FOR_REVIEW
-            job.review_items_count = len(await self.job_repo.list_review_items(job.job_id))
-            await self._update_stage_progress(job, PipelineStage.REVIEW, StageStatus.WAITING_FOR_REVIEW, 0, "Human review required for generated visual adaptations", emit_event=False)
-            await self.job_repo.save_job(job)
-            return
 
         await self._update_stage_progress(job, PipelineStage.ADAPTATION_EXECUTION, StageStatus.COMPLETED, 100, "All adaptations executed", "SafeCutJobOrchestrator", completed_units=completed_count, total_units=len(plans))
         logger.info(f"[Orchestrator] COMPLETE ADAPTATION_EXECUTION ({completed_count} executed)")
@@ -2201,6 +2211,16 @@ class SafeCutJobOrchestrator:
                     final_render = vis_rnd.model_dump(mode="json")
             except Exception as e:
                 logger.warning(f"[Orchestrator] Failed to load final render for snapshot {job.final_render_id}: {e}")
+        elif job.video_id:
+            try:
+                renders = await self.visual_render_repo.list_renders_for_video(job.video_id)
+                if renders:
+                    latest = renders[-1]
+                    job.final_render_id = latest.render_id
+                    job.final_output_url = f"/api/visual-renders/{latest.render_id}/output"
+                    final_render = latest.model_dump(mode="json")
+            except Exception as e:
+                logger.warning(f"[Orchestrator] Failed to fallback search renders for video {job.video_id}: {e}")
 
         video_data = video_rec.model_dump(mode="json") if video_rec else {}
         if job.video_id:

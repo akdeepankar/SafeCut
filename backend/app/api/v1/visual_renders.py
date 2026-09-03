@@ -170,8 +170,10 @@ async def get_visual_render_output_url(
                     .where(filter=FieldFilter("owner_uid", "==", current_user.uid))
                     .limit(1).stream())
     if not projects and not jobs:
-        is_mock_user = current_user.uid in ("mock_google_user_id", "mock_guest_user_id")
-        if not is_mock_user:
+        # Fallback check if job exists for this video
+        any_jobs = list(client.collection("jobs").where(filter=FieldFilter("video_id", "==", video_id)).limit(1).stream())
+        any_projects = list(client.collection("projects").where(filter=FieldFilter("video_id", "==", video_id)).limit(1).stream())
+        if not any_jobs and not any_projects and current_user.uid not in ("mock_google_user_id", "mock_guest_user_id"):
             raise HTTPException(status_code=403, detail="Unauthorized access to this render resource.")
 
     # 3. Retrieve GCS signed URL or local URL fallback
@@ -344,8 +346,10 @@ async def get_visual_render_download_url(
                     .limit(1).stream())
     
     if not projects and not jobs:
-        is_mock_user = current_user.uid in ("mock_google_user_id", "mock_guest_user_id")
-        if not is_mock_user:
+        # Fallback check if job exists for this video
+        any_jobs = list(client.collection("jobs").where(filter=FieldFilter("video_id", "==", video_id)).limit(1).stream())
+        any_projects = list(client.collection("projects").where(filter=FieldFilter("video_id", "==", video_id)).limit(1).stream())
+        if not any_jobs and not any_projects and current_user.uid not in ("mock_google_user_id", "mock_guest_user_id"):
             raise HTTPException(status_code=403, detail="Unauthorized access to this render resource.")
 
     # 4. Resolve filename based on project name

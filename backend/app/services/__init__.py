@@ -14,7 +14,6 @@ from app.services.transcript_normalizer import (
     seconds_to_ms,
     timestamp_str_to_ms,
 )
-from app.services.scene_detection_service import SceneDetectionService
 from app.services.frame_extraction_service import FrameExtractionService
 from app.services.transcript_alignment_service import (
     TranscriptAlignmentService,
@@ -41,15 +40,6 @@ from app.services.source_media_cache_service import (
     SourceMediaCacheService,
     SourceMediaCacheError,
 )
-from app.services.visual_frame_sampling_service import (
-    VisualFrameSamplingService,
-    VisualFrameSamplingError,
-)
-from app.services.gemini_visual_interval_service import GeminiVisualIntervalService
-from app.services.visual_interval_refinement_service import (
-    VisualIntervalRefinementService,
-    VisualIntervalRefinementError,
-)
 from app.services.black_frame_detector import BlackFrameDetector
 from app.services.visual_generation_prompt_builder import VisualGenerationPromptBuilder
 from app.services.visual_generation_provider import (
@@ -63,6 +53,10 @@ from app.services.visual_adaptation_validator import VisualAdaptationValidator
 from app.services.visual_adaptation_executor import (
     VisualAdaptationExecutor,
     VisualAdaptationExecutionError,
+)
+from app.services.agentic_video_understanding_service import (
+    AgenticVideoUnderstandingService,
+    VideoAnalysisCoordinator,
 )
 
 
@@ -81,11 +75,9 @@ __all__ = [
     "clean_text",
     "seconds_to_ms",
     "timestamp_str_to_ms",
-    "SceneDetectionService",
     "FrameExtractionService",
     "TranscriptAlignmentService",
     "AlignedTranscript",
-    "SceneMergeService",
     "GeminiSceneAnalysisService",
     "MediaStorageService",
     "AudioExtractionService",
@@ -109,10 +101,17 @@ __all__ = [
     "FullRenderService",
     "SourceMediaCacheService",
     "SourceMediaCacheError",
-    "VisualFrameSamplingService",
-    "VisualFrameSamplingError",
-    "GeminiVisualIntervalService",
-    "VisualIntervalRefinementService",
-    "VisualIntervalRefinementError",
+    "BlackFrameDetector",
+    "VisualGenerationPromptBuilder",
+    "IVisualGenerationProvider",
+    "SyntheticVisualGenerationProvider",
+    "VertexAIVeoGenerationProvider",
+    "get_visual_generation_provider",
+    "VisualGenerationError",
+    "VisualAdaptationValidator",
+    "VisualAdaptationExecutor",
+    "VisualAdaptationExecutionError",
+    "AgenticVideoUnderstandingService",
+    "VideoAnalysisCoordinator",
 ]
 

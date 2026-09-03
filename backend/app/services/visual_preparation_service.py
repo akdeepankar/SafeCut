@@ -27,7 +27,6 @@ from app.services.media_storage_service import MediaStorageService
 from app.services.visual_clip_extraction_service import VisualClipExtractionService
 from app.services.reference_frame_service import ReferenceFrameService
 from app.services.visual_spec_validator import VisualSpecValidator
-from app.services.visual_interval_verification_service import VisualIntervalVerificationService
 from app.services.source_media_cache_service import SourceMediaCacheService
 from app.config.logging import get_logger
 
@@ -176,10 +175,27 @@ class VisualPreparationService:
                 )
                 continuity.append(rel_str)
 
-        if plan.visual_continuity_requirements:
-            continuity.extend(plan.visual_continuity_requirements)
-        if plan.generation_requirements:
-            continuity.extend(plan.generation_requirements)
+        if plan.character_requirements:
+            for cr in plan.character_requirements:
+                characters_list.append(
+                    VisualCharacterSpec(
+                        name=cr.replace("Preserve character visual identity of ", "").replace("Preserve appearance of ", ""),
+                        description=cr,
+                        role="Character in scene",
+                    )
+                )
+
+        if plan.camera_requirements:
+            camera.extend(plan.camera_requirements)
+
+        if plan.environment_requirements:
+            lighting.extend(plan.environment_requirements)
+
+        if plan.narrative_goal:
+            continuity.append(f"Narrative goal: {plan.narrative_goal}")
+
+        if plan.emotional_goal:
+            emotional_reqs.append(f"Emotional goal: {plan.emotional_goal}")
 
         if not wardrobe and characters_list:
             wardrobe = [f"Maintain consistent clothing and visual style for {c.name}" for c in characters_list]
@@ -271,19 +287,17 @@ class VisualPreparationService:
                 narrative = analyses[0]
 
         # 4. Determine Exact Source Interval
-        cand_start = getattr(plan, "planned_visual_start_ms", None) or plan.detection_start_ms or plan.original_start_ms
-        cand_end = getattr(plan, "planned_visual_end_ms", None) or plan.detection_end_ms or plan.original_end_ms
+        cand_start = getattr(plan, "planned_visual_start_ms", None) or plan.detection_start_ms or plan.original_start_ms or 0
+        cand_end = getattr(plan, "planned_visual_end_ms", None) or plan.detection_end_ms or plan.original_end_ms or (cand_start + 2000)
 
         if scene:
-            source_start_ms, source_end_ms = VisualIntervalVerificationService.refine_visual_interval(
-                candidate_start_ms=cand_start,
-                candidate_end_ms=cand_end,
-                scene_start_ms=scene.start_ms,
-                scene_end_ms=scene.end_ms,
-            )
+            source_start_ms = max(scene.start_ms, cand_start)
+            source_end_ms = min(scene.end_ms, cand_end)
+            if source_end_ms <= source_start_ms:
+                source_end_ms = min(scene.end_ms, source_start_ms + 2000)
         else:
-            source_start_ms = max(0, cand_start or 0)
-            source_end_ms = max(source_start_ms + 1000, cand_end or (source_start_ms + 2000))
+            source_start_ms = max(0, cand_start)
+            source_end_ms = max(source_start_ms + 1000, cand_end)
 
         target_dur_ms = max(0, source_end_ms - source_start_ms)
 
@@ -336,6 +350,9 @@ class VisualPreparationService:
             source_start_ms=source_start_ms,
             source_end_ms=source_end_ms,
             target_duration_ms=target_dur_ms,
+            # Seed raw_action boundaries from detection timestamps (used by Agentic flow & downstream services)
+            raw_action_start_ms=plan.detection_start_ms or plan.original_start_ms or source_start_ms,
+            raw_action_end_ms=plan.detection_end_ms or plan.original_end_ms or source_end_ms,
             original_action=original_action,
             replacement_action=replacement_action,
             narrative_intent=narrative_intent,

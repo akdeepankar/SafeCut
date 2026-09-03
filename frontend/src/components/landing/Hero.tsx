@@ -4,11 +4,9 @@ import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Film, Play, Sparkles, ArrowRight, ShieldCheck, Clapperboard } from "lucide-react";
 import { AudienceSelector } from "./AudienceSelector";
-import { DetectionPrecisionSelector } from "./DetectionPrecisionSelector";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { Button } from "../common/Button";
 import { api } from "../../lib/api";
-import { DetectionConfig } from "../../types/job";
 
 const SAMPLE_VIDEOS = [
   {
@@ -38,13 +36,6 @@ export const Hero: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Detection precision state (Balanced 500ms default)
-  const [detectionConfig, setDetectionConfig] = useState<DetectionConfig>({
-    precision: "BALANCED",
-    frame_interval_ms: 500,
-    boundary_refinement_interval_ms: 100,
-  });
-
   // Advanced settings state
   const [visualProvider, setVisualProvider] = useState("vertex_ai_veo");
   const [visualModel, setVisualModel] = useState("veo-3.1-generate-preview");
@@ -67,7 +58,6 @@ export const Hero: React.FC = () => {
       const res = await api.createJob({
         source_url: cleanUrl,
         audience_profile_id: audienceId,
-        detection_config: detectionConfig,
         auto_execute_low_risk: autoExecuteLowRisk,
         pause_before_generation: pauseBeforeGeneration,
         visual_provider: visualProvider,
@@ -133,7 +123,7 @@ export const Hero: React.FC = () => {
                   setSourceUrl(e.target.value);
                   if (errorMessage) setErrorMessage(null);
                 }}
-                placeholder="https://youtube.com/watch?v=..."
+                placeholder="e.g. https://storage.googleapis.com/... or https://youtube.com/watch?v=..."
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3.5 text-sm sm:text-base text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-red-500/50 focus:border-red-500 transition shadow-inner font-mono"
               />
             </div>
@@ -163,14 +153,6 @@ export const Hero: React.FC = () => {
             selectedId={audienceId}
             onSelect={(id) => setAudienceId(id)}
           />
-
-          {/* Detection Precision Selector */}
-          <div className="p-4 rounded-xl bg-zinc-900/40 border border-zinc-800/80">
-            <DetectionPrecisionSelector
-              value={detectionConfig}
-              onChange={setDetectionConfig}
-            />
-          </div>
 
           {/* Advanced Settings (Collapsible) */}
           <AdvancedSettings

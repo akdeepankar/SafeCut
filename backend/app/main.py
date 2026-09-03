@@ -10,7 +10,6 @@ from app.config.logging import setup_logging, get_logger
 from app.core.exceptions import SafeCutException
 from app.api.v1.router import api_v1_router
 from app.api.v1.health import router as health_router
-from app.db.clickhouse import init_clickhouse_schema
 from app.api.deps import get_audience_profile_repository
 from app.services.audience_profile_service import AudienceProfileService
 
@@ -23,12 +22,6 @@ logger = get_logger(__name__)
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Application startup and shutdown lifecycle management."""
     logger.info(f"Starting {settings.APP_NAME} v{settings.APP_VERSION} in {settings.ENVIRONMENT} mode")
-    try:
-        if settings.CLICKHOUSE_PASSWORD:
-            init_clickhouse_schema()
-    except Exception as e:
-        logger.warning(f"Could not auto-initialize ClickHouse schema on startup: {e}")
-
     try:
         # Idempotently seed built-in audience profiles into persistent storage
         profile_repo = get_audience_profile_repository()
@@ -55,10 +48,18 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Configure CORS for Cloud Run and web clients
+# Configure CORS with dynamic origin matching for credential support
+from fastapi.middleware.cors import CORSMiddleware
+
+# Parse allowed origins from settings
+origins = [o for o in settings.CORS_ORIGINS if o != "*"] if hasattr(settings.CORS_ORIGINS, "__iter__") else []
+if "http://localhost:3000" not in origins:
+    origins.extend(["http://localhost:3000", "http://127.0.0.1:3000"])
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
+    allow_origins=origins,
+    allow_origin_regex=r"https://.*\.run\.app|http://localhost:\d+|http://127\.0\.0\.1:\d+",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

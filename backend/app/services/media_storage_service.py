@@ -147,12 +147,14 @@ class MediaStorageService:
     # =========================================================================
 
     def _get_fallback_or_working_path(self, object_path: str) -> str:
-        if isinstance(self.provider, get_storage_provider().__class__) and settings.MEDIA_STORAGE_PROVIDER == "local":
+        if settings.MEDIA_STORAGE_PROVIDER == "local":
             path = os.path.join(self.base_dir, object_path.lstrip("/"))
+        else:
+            path = self.get_local_working_path(object_path)
+        try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            return path
-        path = self.get_local_working_path(object_path)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
+        except Exception:
+            pass
         return path
 
     def ensure_video_media_dirs(self, video_id: str) -> dict:

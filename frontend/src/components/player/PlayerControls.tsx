@@ -13,6 +13,8 @@ import {
   Columns2,
 } from "lucide-react";
 import { usePlayer } from "../../context/PlayerContext";
+import { useJob } from "../../context/JobContext";
+import { DownloadButton } from "../completion/DownloadButton";
 import { formatTime } from "../../lib/formatters";
 import { cn } from "../../lib/utils";
 
@@ -25,6 +27,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
   onToggleFullscreen,
   hasSafecutRender = false,
 }) => {
+  const { job } = useJob();
   const {
     currentTimeMs,
     durationMs,
@@ -32,6 +35,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
     volume,
     isMuted,
     playbackMode,
+    safecutVideoUrl,
     togglePlay,
     seekTo,
     setVolume,
@@ -40,6 +44,14 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
     fitMode,
     setFitMode,
   } = usePlayer();
+
+  const canPlaySafecut = Boolean(
+    hasSafecutRender ||
+    safecutVideoUrl ||
+    job?.final_output_url ||
+    job?.final_render_id ||
+    job?.status === "COMPLETED"
+  );
 
   const handleSeekChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = parseFloat(e.target.value);
@@ -113,27 +125,27 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
 
           <button
             type="button"
-            onClick={() => hasSafecutRender && setPlaybackMode("safecut")}
-            disabled={!hasSafecutRender}
+            onClick={() => canPlaySafecut && setPlaybackMode("safecut")}
+            disabled={!canPlaySafecut}
             className={cn(
               "px-2.5 py-1 rounded-md text-[11px] font-medium transition flex items-center gap-1.5",
-              !hasSafecutRender
+              !canPlaySafecut
                 ? "opacity-40 cursor-not-allowed text-zinc-500"
                 : playbackMode === "safecut"
                 ? "bg-red-600 text-white shadow-sm cursor-pointer"
                 : "text-zinc-400 hover:text-zinc-200 cursor-pointer"
             )}
             title={
-              hasSafecutRender
+              canPlaySafecut
                 ? "Watch SafeCut adapted version with changes applied"
                 : "Available after render"
             }
           >
-            <Sparkles className={cn("w-3 h-3", hasSafecutRender ? "text-red-200" : "text-zinc-500")} />
+            <Sparkles className={cn("w-3 h-3", canPlaySafecut ? "text-red-200" : "text-zinc-500")} />
             <span>SafeCut</span>
           </button>
 
-          {hasSafecutRender && (
+          {canPlaySafecut && (
             <button
               type="button"
               onClick={() => setPlaybackMode("side_by_side")}
@@ -151,8 +163,16 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
           )}
         </div>
 
-        {/* Right: Volume & Fullscreen */}
-        <div className="flex items-center gap-3">
+        {/* Right: Download, Volume & Fullscreen */}
+        <div className="flex items-center gap-2 sm:gap-3">
+          {canPlaySafecut && (
+            <DownloadButton
+              renderId={job?.final_render_id}
+              outputUrl={job?.final_output_url || safecutVideoUrl || undefined}
+              className="h-7 px-2.5 text-[11px] bg-red-600 hover:bg-red-500 text-white font-medium cursor-pointer"
+            />
+          )}
+
           {/* Fit/Fill Toggle */}
           <div className="flex items-center p-0.5 rounded-lg bg-zinc-900 border border-zinc-800">
             <button

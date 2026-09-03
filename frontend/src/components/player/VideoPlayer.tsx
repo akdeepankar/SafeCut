@@ -147,6 +147,19 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ hasSafecutRender = fal
     refreshMediaUrlsAndRetry(false);
   };
 
+  const effectiveSafecutUrl =
+    safecutVideoUrl ||
+    (job?.final_render_id
+      ? `${process.env.NEXT_PUBLIC_API_URL || ""}/api/visual-renders/${job.final_render_id}/output`
+      : null) ||
+    job?.final_output_url ||
+    null;
+
+  const currentDisplayUrl =
+    playbackMode === "safecut"
+      ? (effectiveSafecutUrl || activeVideoUrl)
+      : activeVideoUrl;
+
   return (
     <div
       ref={containerRef}
@@ -186,7 +199,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ hasSafecutRender = fal
               SafeCut is caching and synchronizing high-fidelity video frames from YouTube. Please wait.
             </div>
           </div>
-        ) : playbackMode === "side_by_side" && originalVideoUrl && safecutVideoUrl ? (
+        ) : playbackMode === "side_by_side" && originalVideoUrl && effectiveSafecutUrl ? (
           // Side-by-Side Dual View
           <div className="w-full h-full flex items-center justify-center bg-black p-2 min-h-0">
             <div
@@ -213,7 +226,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ hasSafecutRender = fal
               <SafeCutVideoFrame
                 key={`comp_${playerReloadKey}`}
                 videoRef={comparisonVideoRef}
-                src={safecutVideoUrl}
+                src={effectiveSafecutUrl}
                 onDimensionsLoaded={handleDimensionsLoaded}
                 label="SafeCut"
                 labelClassName="text-red-300 bg-red-950/85 border border-red-500/30"
@@ -222,7 +235,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ hasSafecutRender = fal
               />
             </div>
           </div>
-        ) : !activeVideoUrl ? (
+        ) : !currentDisplayUrl ? (
           // 2. Backend ready but resolving URL
           <div className="flex flex-col items-center justify-center p-8 text-center text-zinc-500 space-y-3">
             <Loader2 className="w-8 h-8 animate-spin text-zinc-400" />
@@ -237,9 +250,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ hasSafecutRender = fal
           // 3. Source ready and URL available -> Render playable video element
           <div className="relative w-full h-full flex items-center justify-center">
             <SafeCutVideoFrame
-              key={`${activeVideoUrl}_${playerReloadKey}`}
+              key={`${currentDisplayUrl}_${playerReloadKey}`}
               videoRef={videoRef}
-              src={activeVideoUrl}
+              src={currentDisplayUrl}
               onTimeUpdate={handleTimeUpdate}
               onLoadedMetadata={handleLoadedMetadata}
               onCanPlay={handleCanPlay}

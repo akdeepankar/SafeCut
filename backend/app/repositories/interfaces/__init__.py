@@ -1,5 +1,4 @@
 from app.repositories.interfaces.video_repository import IVideoRepository
-from app.repositories.interfaces.clickhouse_repository import IClickHouseRepository
 from app.repositories.interfaces.transcript_repository import ITranscriptRepository
 from app.repositories.interfaces.scene_repository import ISceneRepository
 from app.repositories.interfaces.clickhouse_transcript_repository import IClickHouseTranscriptIndexRepository
@@ -12,7 +11,6 @@ from app.repositories.interfaces.visual_spec_repository import IVisualGeneration
 
 __all__ = [
     "IVideoRepository",
-    "IClickHouseRepository",
     "ITranscriptRepository",
     "ISceneRepository",
     "IClickHouseTranscriptIndexRepository",

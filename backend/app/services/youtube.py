@@ -81,10 +81,8 @@ class YouTubeService:
             if YOUTUBE_ID_PATTERN.match(vid):
                 return vid
 
-        raise InvalidURLError(
-            f"The URL '{url}' is not a valid YouTube video link. "
-            "Supported formats include https://www.youtube.com/watch?v=..., https://youtu.be/..., and https://youtube.com/shorts/..."
-        )
+        # Return None instead of raising an error, letting callers handle non-YouTube direct links
+        return None
 
     @staticmethod
     def get_canonical_url(video_id: str) -> str:

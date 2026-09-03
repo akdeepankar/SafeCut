@@ -75,6 +75,9 @@ class FirestoreVisualRenderRepository(IVisualRenderRepository):
     async def get_renders_for_video(self, video_id: str) -> List[VisualAdaptationRender]:
         return await asyncio.to_thread(self._get_for_video_sync, video_id)
 
+    async def list_renders_for_video(self, video_id: str) -> List[VisualAdaptationRender]:
+        return await self.get_renders_for_video(video_id)
+
     def _find_by_id_sync(self, render_id: str) -> Optional[Tuple[str, VisualAdaptationRender]]:
         group_query = self.client.collection_group("visual_renders").where(
             filter=FieldFilter("render_id", "==", render_id)

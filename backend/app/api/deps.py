@@ -63,22 +63,21 @@ from app.services.safe_cut_job_orchestrator import SafeCutJobOrchestrator
 from app.repositories.interfaces.visual_execution_repository import IVisualAdaptationExecutionRepository
 from app.repositories.interfaces.visual_render_repository import IVisualRenderRepository
 
-from app.repositories.clickhouse.transcript_index_repository import (
-    ClickHouseTranscriptIndexRepository,
+from app.repositories.firestore.transcript_index_repository import (
+    FirestoreTranscriptIndexRepository,
 )
-from app.repositories.clickhouse.scene_index_repository import (
-    ClickHouseSceneIndexRepository,
+from app.repositories.firestore.scene_index_repository import (
+    FirestoreSceneIndexRepository,
 )
-from app.repositories.clickhouse.detection_index_repository import (
-    ClickHouseContentDetectionIndexRepository,
+from app.repositories.firestore.detection_index_repository import (
+    FirestoreDetectionIndexRepository,
 )
-from app.repositories.clickhouse.narrative_index_repository import (
-    ClickHouseNarrativeIndexRepository,
+from app.repositories.firestore.narrative_index_repository import (
+    FirestoreNarrativeIndexRepository,
 )
-from app.repositories.clickhouse.adaptation_index_repository import (
-    ClickHouseAdaptationPlanIndexRepository,
+from app.repositories.firestore.adaptation_index_repository import (
+    FirestoreAdaptationIndexRepository,
 )
-
 from app.services.youtube import YouTubeService
 from app.services.video_intake import VideoIntakeService
 from app.services.caption_service import CaptionService
@@ -86,20 +85,14 @@ from app.services.audio_service import AudioService
 from app.services.media_download_service import MediaDownloadService
 from app.services.speech_to_text_service import ISpeechToTextService, GoogleCloudSpeechToTextService
 from app.services.transcript_normalizer import TranscriptNormalizer
-from app.services.scene_detection_service import SceneDetectionService
 from app.services.frame_extraction_service import FrameExtractionService
 from app.services.transcript_alignment_service import TranscriptAlignmentService
-from app.services.scene_merge_service import SceneMergeService
-from app.services.gemini_service import GeminiSceneAnalysisService
-from app.services.gemini_detection_service import GeminiContentDetectionService
-from app.services.gemini_narrative_service import GeminiNarrativeService
 from app.services.gemini_adaptation_service import GeminiAdaptationPlannerService
 from app.services.dialogue_context_service import DialogueContextService
 from app.services.movie_indexing_service import MovieIndexingService
 from app.services.movie_context_service import MovieContextService
+from app.agents.tools.movie_context_tools import MovieContextTools
 from app.services.audience_profile_service import AudienceProfileService
-from app.services.content_detection_service import ContentDetectionService
-from app.services.narrative_analysis_service import NarrativeAnalysisService
 from app.services.adaptation_planning_service import AdaptationPlanningService
 from app.services.media_storage_service import MediaStorageService
 from app.services.audio_extraction_service import AudioExtractionService
@@ -118,9 +111,6 @@ from app.services.visual_preparation_service import VisualPreparationService
 from app.services.full_render_validator import FullRenderValidator
 from app.services.full_render_service import FullRenderService
 from app.services.source_media_cache_service import SourceMediaCacheService
-from app.services.visual_frame_sampling_service import VisualFrameSamplingService
-from app.services.gemini_visual_interval_service import GeminiVisualIntervalService
-from app.services.visual_interval_refinement_service import VisualIntervalRefinementService
 from app.services.black_frame_detector import BlackFrameDetector
 from app.services.visual_conditioning_selector import VisualConditioningSelector
 from app.services.motion_storyboard_service import MotionStoryboardService
@@ -136,12 +126,12 @@ from app.services.generated_clip_timing_service import GeneratedClipTimingServic
 from app.services.visual_timing_service import VisualTimingService
 from app.services.visual_full_render_validator import VisualFullRenderValidator
 from app.services.visual_full_render_service import VisualFullRenderService
-from app.agents.tools.movie_context_tools import MovieContextTools
-
+from app.services.agentic_video_understanding_service import (
+    AgenticVideoUnderstandingService,
+    VideoAnalysisCoordinator,
+)
+from app.agents.safecut_video_understanding_agent import SafeCutVideoUnderstandingAgent
 from app.agents.video_intake_agent import VideoIntakeAgent
-from app.agents.scene_understanding_agent import SceneUnderstandingAgent
-from app.agents.content_detection_agent import ContentDetectionAgent
-from app.agents.narrative_understanding_agent import NarrativeUnderstandingAgent
 from app.agents.adaptation_planner_agent import AdaptationPlannerAgent
 
 # Singletons for Firestore persistent repositories
@@ -164,12 +154,12 @@ _job_event_service = JobEventService(event_repo=_firestore_job_event_repo)
 
 
 
-# Singletons for ClickHouse analytical memory repositories
-_ch_transcript_repo = ClickHouseTranscriptIndexRepository()
-_ch_scene_repo = ClickHouseSceneIndexRepository()
-_ch_detection_repo = ClickHouseContentDetectionIndexRepository()
-_ch_narrative_repo = ClickHouseNarrativeIndexRepository()
-_ch_plan_repo = ClickHouseAdaptationPlanIndexRepository()
+# Singletons for analytical memory repositories (backed by Firestore after ClickHouse removal)
+_ch_transcript_repo = FirestoreTranscriptIndexRepository()
+_ch_scene_repo = FirestoreSceneIndexRepository()
+_ch_detection_repo = FirestoreDetectionIndexRepository()
+_ch_narrative_repo = FirestoreNarrativeIndexRepository()
+_ch_plan_repo = FirestoreAdaptationIndexRepository()
 
 
 def get_video_repository() -> IVideoRepository:
@@ -272,6 +262,12 @@ def get_audio_service() -> AudioService:
 
 
 @lru_cache()
+def get_media_storage_service() -> MediaStorageService:
+    """Dependency provider for MediaStorageService."""
+    return MediaStorageService()
+
+
+@lru_cache()
 def get_speech_to_text_service() -> ISpeechToTextService:
     """Dependency provider for Speech-to-Text service."""
     return GoogleCloudSpeechToTextService()
@@ -286,13 +282,7 @@ def get_transcript_normalizer() -> TranscriptNormalizer:
 @lru_cache()
 def get_media_download_service() -> MediaDownloadService:
     """Dependency provider for MediaDownloadService."""
-    return MediaDownloadService()
-
-
-@lru_cache()
-def get_scene_detection_service() -> SceneDetectionService:
-    """Dependency provider for SceneDetectionService."""
-    return SceneDetectionService()
+    return MediaDownloadService(media_storage_service=get_media_storage_service())
 
 
 @lru_cache()
@@ -307,30 +297,6 @@ def get_transcript_alignment_service() -> TranscriptAlignmentService:
     return TranscriptAlignmentService()
 
 
-@lru_cache()
-def get_scene_merge_service() -> SceneMergeService:
-    """Dependency provider for SceneMergeService."""
-    return SceneMergeService()
-
-
-@lru_cache()
-def get_gemini_scene_analysis_service() -> GeminiSceneAnalysisService:
-    """Dependency provider for GeminiSceneAnalysisService."""
-    return GeminiSceneAnalysisService()
-
-
-@lru_cache()
-def get_gemini_detection_service() -> GeminiContentDetectionService:
-    """Dependency provider for GeminiContentDetectionService."""
-    return GeminiContentDetectionService()
-
-
-@lru_cache()
-def get_gemini_narrative_service() -> GeminiNarrativeService:
-    """Dependency provider for GeminiNarrativeService."""
-    return GeminiNarrativeService()
-
-
 def get_gemini_adaptation_service() -> GeminiAdaptationPlannerService:
     """Dependency provider for GeminiAdaptationPlannerService."""
     return GeminiAdaptationPlannerService()
@@ -343,6 +309,7 @@ def get_video_intake_agent(
     audio_service: AudioService = Depends(get_audio_service),
     stt_service: ISpeechToTextService = Depends(get_speech_to_text_service),
     normalizer: TranscriptNormalizer = Depends(get_transcript_normalizer),
+    media_storage_service: MediaStorageService = Depends(get_media_storage_service),
 ) -> VideoIntakeAgent:
     """Dependency provider for VideoIntakeAgent."""
     return VideoIntakeAgent(
@@ -352,31 +319,7 @@ def get_video_intake_agent(
         audio_service=audio_service,
         speech_service=stt_service,
         normalizer=normalizer,
-    )
-
-
-def get_scene_understanding_agent(
-    video_repository: IVideoRepository = Depends(get_video_repository),
-    transcript_repository: ITranscriptRepository = Depends(get_transcript_repository),
-    scene_repository: ISceneRepository = Depends(get_scene_repository),
-    media_service: MediaDownloadService = Depends(get_media_download_service),
-    detection_service: SceneDetectionService = Depends(get_scene_detection_service),
-    frame_service: FrameExtractionService = Depends(get_frame_extraction_service),
-    alignment_service: TranscriptAlignmentService = Depends(get_transcript_alignment_service),
-    merge_service: SceneMergeService = Depends(get_scene_merge_service),
-    gemini_service: GeminiSceneAnalysisService = Depends(get_gemini_scene_analysis_service),
-) -> SceneUnderstandingAgent:
-    """Dependency provider for SceneUnderstandingAgent."""
-    return SceneUnderstandingAgent(
-        video_repository=video_repository,
-        transcript_repository=transcript_repository,
-        scene_repository=scene_repository,
-        media_service=media_service,
-        detection_service=detection_service,
-        frame_service=frame_service,
-        alignment_service=alignment_service,
-        merge_service=merge_service,
-        gemini_service=gemini_service,
+        media_storage_service=media_storage_service,
     )
 
 
@@ -430,77 +373,38 @@ def get_audience_profile_service(
     )
 
 
-def get_content_detection_agent(
+def get_source_media_cache_service(
+    video_repo: IVideoRepository = Depends(get_video_repository),
+    storage_service: MediaStorageService = Depends(get_media_storage_service),
+) -> SourceMediaCacheService:
+    """Dependency provider for SourceMediaCacheService."""
+    return SourceMediaCacheService(
+        video_repo=video_repo,
+        storage_service=storage_service,
+    )
+
+
+def get_agentic_video_understanding_service() -> AgenticVideoUnderstandingService:
+    """Dependency provider for AgenticVideoUnderstandingService."""
+    return AgenticVideoUnderstandingService()
+
+
+def get_safecut_video_understanding_agent(
     video_repository: IVideoRepository = Depends(get_video_repository),
-    scene_repository: ISceneRepository = Depends(get_scene_repository),
-    transcript_repository: ITranscriptRepository = Depends(get_transcript_repository),
     audience_profile_repository: IAudienceProfileRepository = Depends(get_audience_profile_repository),
     content_detection_repository: IContentDetectionRepository = Depends(get_content_detection_repository),
+    understanding_service: AgenticVideoUnderstandingService = Depends(get_agentic_video_understanding_service),
     ch_detection_repository: IClickHouseContentDetectionIndexRepository = Depends(get_clickhouse_detection_repository),
-    detection_service: GeminiContentDetectionService = Depends(get_gemini_detection_service),
-    movie_context_service: MovieContextService = Depends(get_movie_context_service),
-) -> ContentDetectionAgent:
-    """Dependency provider for ContentDetectionAgent."""
-    return ContentDetectionAgent(
+    source_media_cache: SourceMediaCacheService = Depends(get_source_media_cache_service),
+) -> SafeCutVideoUnderstandingAgent:
+    """Dependency provider for SafeCutVideoUnderstandingAgent."""
+    return SafeCutVideoUnderstandingAgent(
         video_repository=video_repository,
-        scene_repository=scene_repository,
-        transcript_repository=transcript_repository,
         audience_profile_repository=audience_profile_repository,
         content_detection_repository=content_detection_repository,
+        understanding_service=understanding_service,
         clickhouse_detection_repository=ch_detection_repository,
-        detection_service=detection_service,
-        movie_context_service=movie_context_service,
-    )
-
-
-def get_content_detection_service(
-    video_repository: IVideoRepository = Depends(get_video_repository),
-    content_detection_repository: IContentDetectionRepository = Depends(get_content_detection_repository),
-    agent: ContentDetectionAgent = Depends(get_content_detection_agent),
-) -> ContentDetectionService:
-    """Dependency provider for ContentDetectionService."""
-    return ContentDetectionService(
-        video_repository=video_repository,
-        content_detection_repository=content_detection_repository,
-        content_detection_agent=agent,
-    )
-
-
-def get_narrative_understanding_agent(
-    video_repository: IVideoRepository = Depends(get_video_repository),
-    scene_repository: ISceneRepository = Depends(get_scene_repository),
-    transcript_repository: ITranscriptRepository = Depends(get_transcript_repository),
-    audience_profile_repository: IAudienceProfileRepository = Depends(get_audience_profile_repository),
-    content_detection_repository: IContentDetectionRepository = Depends(get_content_detection_repository),
-    narrative_repository: INarrativeAnalysisRepository = Depends(get_narrative_analysis_repository),
-    ch_narrative_repository: IClickHouseNarrativeIndexRepository = Depends(get_clickhouse_narrative_repository),
-    narrative_service: GeminiNarrativeService = Depends(get_gemini_narrative_service),
-    movie_context_service: MovieContextService = Depends(get_movie_context_service),
-) -> NarrativeUnderstandingAgent:
-    """Dependency provider for NarrativeUnderstandingAgent."""
-    return NarrativeUnderstandingAgent(
-        video_repository=video_repository,
-        scene_repository=scene_repository,
-        transcript_repository=transcript_repository,
-        audience_profile_repository=audience_profile_repository,
-        content_detection_repository=content_detection_repository,
-        narrative_analysis_repository=narrative_repository,
-        clickhouse_narrative_repository=ch_narrative_repository,
-        narrative_service=narrative_service,
-        movie_context_service=movie_context_service,
-    )
-
-
-def get_narrative_analysis_service(
-    agent: NarrativeUnderstandingAgent = Depends(get_narrative_understanding_agent),
-    narrative_repository: INarrativeAnalysisRepository = Depends(get_narrative_analysis_repository),
-    video_repository: IVideoRepository = Depends(get_video_repository),
-) -> NarrativeAnalysisService:
-    """Dependency provider for NarrativeAnalysisService."""
-    return NarrativeAnalysisService(
-        agent=agent,
-        narrative_repository=narrative_repository,
-        video_repository=video_repository,
+        source_media_cache=source_media_cache,
     )
 
 
@@ -738,37 +642,6 @@ def get_full_render_service(
     )
 
 
-@lru_cache()
-def get_visual_frame_sampling_service(
-    storage_service: MediaStorageService = Depends(get_media_storage_service),
-) -> VisualFrameSamplingService:
-    """Dependency provider for VisualFrameSamplingService."""
-    return VisualFrameSamplingService(storage_service=storage_service)
-
-
-@lru_cache()
-def get_gemini_visual_interval_service() -> GeminiVisualIntervalService:
-    """Dependency provider for GeminiVisualIntervalService."""
-    return GeminiVisualIntervalService()
-
-
-def get_visual_interval_refinement_service(
-    spec_repo: IVisualGenerationSpecRepository = Depends(get_visual_generation_spec_repository),
-    sampling_service: VisualFrameSamplingService = Depends(get_visual_frame_sampling_service),
-    gemini_service: GeminiVisualIntervalService = Depends(get_gemini_visual_interval_service),
-    source_media_cache: SourceMediaCacheService = Depends(get_source_media_cache_service),
-    storage_service: MediaStorageService = Depends(get_media_storage_service),
-) -> VisualIntervalRefinementService:
-    """Dependency provider for VisualIntervalRefinementService."""
-    return VisualIntervalRefinementService(
-        spec_repo=spec_repo,
-        sampling_service=sampling_service,
-        gemini_service=gemini_service,
-        source_media_cache=source_media_cache,
-        storage_service=storage_service,
-    )
-
-
 def get_visual_adaptation_execution_repository() -> IVisualAdaptationExecutionRepository:
     """Dependency provider for persistent Firestore visual adaptation execution repository."""
     return _firestore_visual_execution_repo
@@ -833,7 +706,6 @@ def get_visual_adaptation_executor(
     execution_repo: IVisualAdaptationExecutionRepository = Depends(get_visual_adaptation_execution_repository),
     storage_service: MediaStorageService = Depends(get_media_storage_service),
     source_media_cache: SourceMediaCacheService = Depends(get_source_media_cache_service),
-    refinement_service: VisualIntervalRefinementService = Depends(get_visual_interval_refinement_service),
     black_frame_detector: BlackFrameDetector = Depends(get_black_frame_detector),
     conditioning_selector: VisualConditioningSelector = Depends(get_visual_conditioning_selector),
     storyboard_service: MotionStoryboardService = Depends(get_motion_storyboard_service),
@@ -850,7 +722,7 @@ def get_visual_adaptation_executor(
         execution_repo=execution_repo,
         storage_service=storage_service,
         source_media_cache=source_media_cache,
-        refinement_service=refinement_service,
+        refinement_service=None,
         black_frame_detector=black_frame_detector,
         conditioning_selector=conditioning_selector,
         storyboard_service=storyboard_service,
@@ -929,15 +801,12 @@ def get_job_orchestrator(
     visual_render_repo: IVisualRenderRepository = Depends(get_visual_render_repository),
     video_intake_service: VideoIntakeService = Depends(get_video_intake_service),
     source_media_cache: SourceMediaCacheService = Depends(get_source_media_cache_service),
+    video_understanding_agent: SafeCutVideoUnderstandingAgent = Depends(get_safecut_video_understanding_agent),
     video_intake_agent: VideoIntakeAgent = Depends(get_video_intake_agent),
-    scene_agent: SceneUnderstandingAgent = Depends(get_scene_understanding_agent),
     indexing_service: MovieIndexingService = Depends(get_movie_indexing_service),
-    detection_service: ContentDetectionService = Depends(get_content_detection_service),
-    narrative_service: NarrativeAnalysisService = Depends(get_narrative_analysis_service),
     planning_service: AdaptationPlanningService = Depends(get_adaptation_planning_service),
     audio_executor: AudioAdaptationExecutor = Depends(get_audio_adaptation_executor),
     visual_prep_service: VisualPreparationService = Depends(get_visual_preparation_service),
-    refinement_service: VisualIntervalRefinementService = Depends(get_visual_interval_refinement_service),
     visual_executor: VisualAdaptationExecutor = Depends(get_visual_adaptation_executor),
     visual_render_service: VisualFullRenderService = Depends(get_visual_full_render_service),
     full_render_service: FullRenderService = Depends(get_full_render_service),
@@ -959,15 +828,12 @@ def get_job_orchestrator(
         visual_render_repo=visual_render_repo,
         video_intake_service=video_intake_service,
         source_media_cache=source_media_cache,
+        video_understanding_agent=video_understanding_agent,
         video_intake_agent=video_intake_agent,
-        scene_agent=scene_agent,
         indexing_service=indexing_service,
-        detection_service=detection_service,
-        narrative_service=narrative_service,
         planning_service=planning_service,
         audio_executor=audio_executor,
         visual_prep_service=visual_prep_service,
-        refinement_service=refinement_service,
         visual_executor=visual_executor,
         visual_render_service=visual_render_service,
         full_render_service=full_render_service,

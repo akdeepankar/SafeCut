@@ -11,6 +11,8 @@ export type JobStatus =
 export type PipelineStage =
   | "IMPORT"
   | "SOURCE_MEDIA"
+  | "POLICY_RESEARCH"
+  | "VIDEO_UNDERSTANDING"
   | "TRANSCRIPTION"
   | "SCENE_ANALYSIS"
   | "INDEXING"
@@ -78,6 +80,10 @@ export interface SafeCutJobConfig {
   visual_provider?: string;
   visual_model?: string;
   require_review_for_visual: boolean;
+  policy_id?: string;
+  country?: string;
+  release_type?: string;
+  audience?: string;
   detection_config?: DetectionConfig;
   stage_weights: Record<string, number>;
 }

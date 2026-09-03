@@ -22,23 +22,51 @@ export const DownloadButton: React.FC<DownloadButtonProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const handleDownload = async () => {
-    if (!renderId) return;
+    if (!renderId && !outputUrl) return;
 
     try {
       setIsDownloading(true);
       setErrorMessage(null);
 
-      // Secure authenticated download URL retrieval (Requirement 4)
-      const response = await api.getVisualRenderDownloadUrl(renderId);
-      
-      if (!response || !response.url) {
-        throw new Error("Couldn't prepare the download.");
+      let downloadUrl = "";
+      let name = fileName;
+
+      if (renderId) {
+        try {
+          const response = await api.getVisualRenderDownloadUrl(renderId);
+          if (response?.url) {
+            downloadUrl = response.url;
+            name = response.filename || fileName;
+          }
+        } catch (e) {
+          console.warn("[DownloadButton] getVisualRenderDownloadUrl error, falling back to outputUrl/mediaUrl:", e);
+        }
       }
 
-      // Browser-native direct download from signed GCS URL with attachment disposition (Requirement 9)
+      if (!downloadUrl && renderId) {
+        try {
+          const media = await api.getRenderMediaUrl(renderId);
+          if (media?.url) {
+            downloadUrl = media.url;
+          }
+        } catch (e) {
+          console.warn("[DownloadButton] getRenderMediaUrl fallback error:", e);
+        }
+      }
+
+      if (!downloadUrl && outputUrl) {
+        downloadUrl = outputUrl;
+      }
+
+      if (!downloadUrl) {
+        throw new Error("Couldn't prepare the video download URL.");
+      }
+
+      // Browser-native direct download with attachment disposition
       const link = document.createElement("a");
-      link.href = response.url;
-      link.download = response.filename || fileName;
+      link.href = downloadUrl;
+      link.download = name;
+      link.target = "_blank";
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -50,7 +78,7 @@ export const DownloadButton: React.FC<DownloadButtonProps> = ({
     }
   };
 
-  if (!renderId) return null;
+  if (!renderId && !outputUrl) return null;
 
   return (
     <div className="flex flex-col items-end">

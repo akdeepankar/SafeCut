@@ -123,11 +123,11 @@ export const EditorHeader: React.FC = () => {
         </Button>
 
         {/* Download Final Video */}
-        {isCompleted && (
+        {(isCompleted || Boolean(job?.final_render_id || job?.final_output_url)) && (
           <DownloadButton
             renderId={job?.final_render_id}
             outputUrl={job?.final_output_url}
-            className="h-8 text-xs cursor-pointer shadow-md"
+            className="h-8 text-xs cursor-pointer shadow-md bg-red-600 hover:bg-red-500 text-white font-medium"
           />
         )}
       </div>

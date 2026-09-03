@@ -85,8 +85,8 @@ export const WelcomeScreen: React.FC = () => {
               {/* Divider */}
               <div className="h-4 w-[1px] bg-zinc-800" />
               
-              {/* Google Cloud Powered Badge */}
-              <div className="flex items-center gap-2 opacity-80 hover:opacity-100 transition-opacity duration-300">
+              {/* Google Cloud & Parallel Powered Badge */}
+              <div className="flex items-center gap-2.5 opacity-90 hover:opacity-100 transition-opacity duration-300">
                 <span className="text-[9px] font-bold tracking-widest text-zinc-500 uppercase font-mono">
                   Powered by
                 </span>
@@ -94,6 +94,14 @@ export const WelcomeScreen: React.FC = () => {
                   src="https://upload.wikimedia.org/wikipedia/commons/thumb/1/14/Google_Cloud_icon_%282026%29.svg/1280px-Google_Cloud_icon_%282026%29.svg.png?utm_source=en.wikipedia.org&utm_campaign=index&utm_content=thumbnail" 
                   alt="Google Cloud Logo" 
                   className="h-5.5 w-auto object-contain shrink-0"
+                  title="Google Cloud Vertex AI & Gemini"
+                />
+                <div className="h-3.5 w-[1px] bg-zinc-800" />
+                <img 
+                  src="https://www.nasdaqprivatemarket.com/wp-content/uploads/2025/09/Parallel_logo.jpg" 
+                  alt="Parallel Logo" 
+                  className="h-5 w-auto rounded-sm object-contain shrink-0"
+                  title="Parallel Regulatory Search"
                 />
               </div>
             </div>

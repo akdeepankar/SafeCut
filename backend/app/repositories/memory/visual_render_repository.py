@@ -34,6 +34,9 @@ class InMemoryVisualRenderRepository(IVisualRenderRepository):
         renders.sort(key=lambda x: (x.created_at.timestamp() if x.created_at else 0), reverse=True)
         return renders
 
+    async def list_renders_for_video(self, video_id: str) -> List[VisualAdaptationRender]:
+        return await self.get_renders_for_video(video_id)
+
     async def find_render_by_id(self, render_id: str) -> Optional[Tuple[str, VisualAdaptationRender]]:
         for video_id, renders in self._renders.items():
             if render_id in renders:

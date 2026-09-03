@@ -1,9 +1,10 @@
 import uuid
 from datetime import datetime, timezone
 from typing import List, Optional, Dict, Any
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
 from app.models.enums import (
     ContentCategory,
+    SensitiveCategory,
     AdaptationStrategy,
     TimingFit,
     AdaptationRisk,
@@ -52,6 +53,36 @@ class AdaptationPlan(BaseModel):
     category: ContentCategory = Field(
         ..., description="Detected content category (e.g. language, intimacy, graphic_violence)."
     )
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _validate_category(cls, v: Any) -> ContentCategory:
+        if isinstance(v, ContentCategory):
+            return v
+        val = (v.value if hasattr(v, "value") else str(v)).strip().upper()
+        mapping = {
+            "INTIMACY": ContentCategory.INTIMACY,
+            "SEXUAL_CONTENT": ContentCategory.SEXUAL_CONTENT,
+            "GRAPHIC_VIOLENCE": ContentCategory.GRAPHIC_VIOLENCE,
+            "GORE": ContentCategory.GRAPHIC_VIOLENCE,
+            "VIOLENCE": ContentCategory.GENERAL_VIOLENCE,
+            "GENERAL_VIOLENCE": ContentCategory.GENERAL_VIOLENCE,
+            "LANGUAGE": ContentCategory.LANGUAGE,
+            "PROFANITY": ContentCategory.LANGUAGE,
+            "SUBSTANCE_USE": ContentCategory.SUBSTANCE_USE,
+            "DRUGS": ContentCategory.SUBSTANCE_USE,
+            "ALCOHOL": ContentCategory.SUBSTANCE_USE,
+            "DISTURBING_IMAGERY": ContentCategory.DISTURBING_IMAGERY,
+            "CULTURAL_SENSITIVITY": ContentCategory.CULTURAL_SENSITIVITY,
+            "RELIGIOUS_SENSITIVITY": ContentCategory.CULTURAL_SENSITIVITY,
+            "OTHER": ContentCategory.DISTURBING_IMAGERY,
+        }
+        if val in mapping:
+            return mapping[val]
+        try:
+            return ContentCategory(val.lower())
+        except ValueError:
+            return ContentCategory.DISTURBING_IMAGERY
     subtype: Optional[str] = Field(
         None, description="Detected subtype (e.g. profanity, romantic_kiss, stabbing)."
     )
@@ -132,6 +163,12 @@ class AdaptationPlan(BaseModel):
     )
 
     # Narrative & Emotional Preservation
+    narrative_goal: Optional[str] = Field(
+        None, description="The key narrative message or story outcome that must remain true."
+    )
+    emotional_goal: Optional[str] = Field(
+        None, description="The intended emotional experience or stakes of the adapted moment."
+    )
     preserved_narrative_elements: List[str] = Field(
         default_factory=list,
         description="Explicit narrative and emotional requirements preserved by this adaptation.",
@@ -152,6 +189,27 @@ class AdaptationPlan(BaseModel):
     )
 
     # Continuity & Generation specifications
+    safe_start_frame_timestamp: Optional[int] = Field(
+        None, description="Safe timestamp (ms) before sensitive action to condition video generation on."
+    )
+    safe_end_context_timestamp: Optional[int] = Field(
+        None, description="Safe timestamp (ms) after sensitive action for context continuity."
+    )
+    generation_required: bool = Field(
+        default=False, description="Whether Veo generative video synthesis is required."
+    )
+    generation_prompt_seed: Optional[str] = Field(
+        None, description="Conditioning prompt seed for generative video models (Veo)."
+    )
+    character_requirements: List[str] = Field(
+        default_factory=list, description="Character appearance, wardrobe, and identity constraints."
+    )
+    camera_requirements: List[str] = Field(
+        default_factory=list, description="Camera angle, movement, focal length, and shot framing constraints."
+    )
+    environment_requirements: List[str] = Field(
+        default_factory=list, description="Lighting, set, location, and atmosphere constraints."
+    )
     visual_continuity_requirements: List[str] = Field(
         default_factory=list,
         description="Visual constraints (characters, clothing, location, lighting, camera angle) to preserve.",

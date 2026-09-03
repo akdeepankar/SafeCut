@@ -29,6 +29,26 @@ export const Header: React.FC = () => {
         </div>
       </Link>
 
+      {/* Partner Logos */}
+      <div className="hidden md:flex items-center gap-3 px-3 py-1.5 rounded-full bg-zinc-900/60 border border-zinc-800/80">
+        <span className="text-[10px] font-mono uppercase font-bold text-zinc-400 tracking-wider">
+          Powered by
+        </span>
+        <img 
+          src="https://upload.wikimedia.org/wikipedia/commons/thumb/1/14/Google_Cloud_icon_%282026%29.svg/1280px-Google_Cloud_icon_%282026%29.svg.png?utm_source=en.wikipedia.org&utm_campaign=index&utm_content=thumbnail" 
+          alt="Google Cloud" 
+          className="h-4.5 w-auto object-contain"
+          title="Google Cloud Vertex AI & Gemini"
+        />
+        <div className="h-3 w-[1px] bg-zinc-700" />
+        <img 
+          src="https://www.nasdaqprivatemarket.com/wp-content/uploads/2025/09/Parallel_logo.jpg" 
+          alt="Parallel" 
+          className="h-4 w-auto rounded-sm object-contain"
+          title="Parallel Regulatory Compliance Search"
+        />
+      </div>
+
       <div className="flex items-center gap-4">
         {authState === "SIGNED_IN" && user && (
           <div className="flex items-center gap-3">

@@ -4,23 +4,73 @@ import React, { useState } from "react";
 import { useJob } from "../../context/JobContext";
 import { STAGE_DISPLAY_NAMES, STAGE_DESCRIPTIONS } from "../../lib/constants";
 import { PipelineStage, StageStatus } from "../../types/job";
-import { CheckCircle2, Circle, Loader2, AlertCircle, ChevronDown, ChevronUp } from "lucide-react";
+import {
+  CheckCircle2,
+  Circle,
+  Loader2,
+  AlertCircle,
+  ChevronDown,
+  ChevronUp,
+  Upload,
+  Film,
+  Globe,
+  Sparkles,
+  Wand2,
+  Sliders,
+  ShieldCheck,
+  UserCheck,
+  Clapperboard,
+} from "lucide-react";
 import { cn } from "../../lib/utils";
 
 const ORDERED_STAGES: PipelineStage[] = [
   "IMPORT",
   "SOURCE_MEDIA",
-  "TRANSCRIPTION",
-  "SCENE_ANALYSIS",
-  "INDEXING",
-  "CONTENT_DETECTION",
-  "NARRATIVE_ANALYSIS",
+  "POLICY_RESEARCH",
+  "VIDEO_UNDERSTANDING",
   "ADAPTATION_PLANNING",
   "ADAPTATION_EXECUTION",
   "VALIDATION",
   "REVIEW",
   "FINAL_RENDER",
 ];
+
+const renderStageIcon = (st: PipelineStage) => {
+  switch (st) {
+    case "IMPORT":
+      return <Upload className="w-3.5 h-3.5 text-sky-400" />;
+    case "SOURCE_MEDIA":
+      return <Film className="w-3.5 h-3.5 text-cyan-400" />;
+    case "POLICY_RESEARCH":
+      return (
+        <img
+          src="https://www.nasdaqprivatemarket.com/wp-content/uploads/2025/09/Parallel_logo.jpg"
+          alt="Parallel"
+          className="w-3.5 h-3.5 rounded-sm object-cover bg-white/20 p-0.5 border border-white/20"
+        />
+      );
+    case "VIDEO_UNDERSTANDING":
+      return (
+        <img
+          src="https://framerusercontent.com/images/pAKmSh1BJUlo6zsc3T1ul6d8.png?width=460&height=460"
+          alt="Gemini"
+          className="w-3.5 h-3.5 rounded-sm object-contain"
+        />
+      );
+    case "ADAPTATION_PLANNING":
+      return <Wand2 className="w-3.5 h-3.5 text-purple-400" />;
+    case "ADAPTATION_EXECUTION":
+      return <Sliders className="w-3.5 h-3.5 text-amber-400" />;
+    case "VALIDATION":
+      return <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />;
+    case "REVIEW":
+      return <UserCheck className="w-3.5 h-3.5 text-rose-400" />;
+    case "FINAL_RENDER":
+      return <Clapperboard className="w-3.5 h-3.5 text-red-400" />;
+    default:
+      return <Sparkles className="w-3.5 h-3.5 text-zinc-400" />;
+  }
+};
 
 export const PipelineProgress: React.FC = () => {
   const { job, stages, isStalled, refreshSnapshot } = useJob();
@@ -110,33 +160,38 @@ export const PipelineProgress: React.FC = () => {
               <div
                 key={st}
                 className={cn(
-                  "p-2 rounded-lg border text-xs flex flex-col justify-between transition",
+                  "p-2.5 rounded-lg border text-xs flex flex-col justify-between transition gap-2",
                   status === "COMPLETED"
-                    ? "bg-zinc-900/40 border-zinc-800 text-zinc-300"
+                    ? "bg-zinc-900/50 border-zinc-800 text-zinc-300 shadow-sm"
                     : status === "SKIPPED"
                     ? "bg-zinc-950/40 border-zinc-800/60 text-zinc-500"
                     : isCurrent
-                    ? "bg-red-950/30 border-red-500/50 text-white"
+                    ? "bg-red-950/30 border-red-500/50 text-white shadow-md shadow-red-950/20"
                     : "bg-zinc-950/60 border-zinc-900 text-zinc-500"
                 )}
               >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-[10px] font-mono uppercase text-zinc-500">
-                    {st}
-                  </span>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    {renderStageIcon(st)}
+                    <span className="text-[10px] font-mono uppercase text-zinc-400 font-semibold">
+                      {st === "POLICY_RESEARCH" ? "Parallel" : st === "VIDEO_UNDERSTANDING" ? "Gemini" : st}
+                    </span>
+                  </div>
+
                   {status === "COMPLETED" ? (
-                    <CheckCircle2 className="w-3 h-3 text-emerald-500" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />
                   ) : status === "SKIPPED" ? (
                     <span className="text-[9px] font-mono uppercase text-zinc-500 px-1 py-0.2 rounded bg-zinc-800/60">
                       Skipped
                     </span>
                   ) : isCurrent ? (
-                    <Loader2 className="w-3 h-3 animate-spin text-red-500" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-red-500 flex-shrink-0" />
                   ) : (
-                    <Circle className="w-3 h-3 text-zinc-700" />
+                    <Circle className="w-3.5 h-3.5 text-zinc-700 flex-shrink-0" />
                   )}
                 </div>
-                <div className="font-medium text-[11px] truncate">
+
+                <div className="font-medium text-[11px] truncate text-zinc-200">
                   {st === "SOURCE_MEDIA" && status === "COMPLETED"
                     ? "Source Video Ready"
                     : st === "IMPORT" && status === "COMPLETED"

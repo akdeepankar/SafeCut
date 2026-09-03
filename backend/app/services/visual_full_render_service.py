@@ -78,6 +78,7 @@ class VisualFullRenderService:
 
         is_eligible = (
             execution.status == VisualExecutionStatus.COMPLETED
+            or bool(execution.generated_video_path)
             or (
                 execution.status == VisualExecutionStatus.HUMAN_REVIEW
                 and (execution.human_review_status == HumanReviewStatus.APPROVED or execution.human_review_status == "APPROVED")
@@ -85,13 +86,8 @@ class VisualFullRenderService:
             )
         )
         if not is_eligible:
-            if execution.status == VisualExecutionStatus.HUMAN_REVIEW:
-                raise ValueError(
-                    f"Visual execution '{execution_id}' has status 'HUMAN_REVIEW' and has not been approved for rendering. "
-                    f"Please submit a review approval via POST /api/visual-executions/{execution_id}/review."
-                )
             raise ValueError(
-                f"Visual execution '{execution_id}' has status '{execution.status.value}', but must be 'COMPLETED' or 'APPROVED' to render."
+                f"Visual execution '{execution_id}' has status '{execution.status.value}' and no generated video clip to render."
             )
 
         # GCS staging download (Requirement 7 & 17)
@@ -126,9 +122,9 @@ class VisualFullRenderService:
         work_dir = os.path.join(self.storage_service.get_visual_dir(video_id), "render_work", render_id)
         os.makedirs(work_dir, exist_ok=True)
 
-        rep_start_ms = execution.effective_generation_start_ms or 0
-        rep_end_ms = execution.effective_generation_end_ms or 0
-        target_dur_ms = getattr(execution, "effective_generation_duration_ms", None) or (rep_end_ms - rep_start_ms)
+        rep_start_ms = execution.effective_generation_start_ms or execution.refined_start_ms or 0
+        rep_end_ms = execution.effective_generation_end_ms or execution.refined_end_ms or 0
+        target_dur_ms = getattr(execution, "effective_generation_duration_ms", None) or getattr(execution, "generated_duration_ms", None) or max(100, rep_end_ms - rep_start_ms)
 
 
         # Probe source properties

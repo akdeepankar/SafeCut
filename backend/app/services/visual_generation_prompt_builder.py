@@ -49,12 +49,14 @@ class VisualGenerationPromptBuilder:
         # Section 1: Core Action Directive
         header = (
             f"Create a live-action continuation of the same scene with {char_desc}, "
-            f"clothing ({wardrobe_desc}), {location_desc}, {lighting_desc}, and composition."
+            f"clothing ({wardrobe_desc}), {location_desc}, {lighting_desc}, and exact composition. "
+            f"Keep the camera angle, framing, and perspective exactly as it is without displaying any other angle."
         )
 
         action_goal_text = (
             "The PRIMARY TASK is a physical action change.\n"
-            "The primary task is to animate a new physical action, not to move the camera."
+            "The primary task is to animate a new physical action, not to move the camera or change the angle.\n"
+            "Do not display any other angle; keep the shot from the exact same camera angle as it is."
         )
 
         # Section 2: Narrative & Motion Sequence
@@ -67,13 +69,15 @@ class VisualGenerationPromptBuilder:
             motion_body = (
                 "The two characters are standing very close. Before their faces make contact, "
                 "both visibly raise their arms and move into a warm mutual hug. "
-                "Their arms wrap around each other and they hold the embrace naturally."
+                "Their arms wrap around each other and they hold the embrace naturally, filmed from the identical camera angle throughout."
             )
 
-        pose_change_directive = "Their body poses must visibly change over time."
+        pose_change_directive = "Their body poses must visibly change over time while maintaining the exact original camera angle."
 
         # Section 3: Forbidden Motion & Negative Constraints
         forbidden_lines = [
+            "Do not display any other angle; keep it as it is from the original camera angle and framing.",
+            "Do not switch, rotate, pan, or cut to any other camera angle or viewpoint.",
             "Do not create camera-only motion.",
             "Do not zoom into a static frame.",
             "Do not create a frozen pose.",
@@ -89,7 +93,7 @@ class VisualGenerationPromptBuilder:
         # Section 4: Preservation
         preservation_section = (
             f"Preserve character identity, clothing ({wardrobe_desc}), environment ({location_desc}), "
-            f"and {lighting_desc}."
+            f"and {lighting_desc}. Maintain the exact same camera angle and framing without displaying any other angle."
         )
 
         sections = [

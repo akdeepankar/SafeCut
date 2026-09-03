@@ -1,5 +1,4 @@
 from app.repositories.interfaces.video_repository import IVideoRepository
-from app.repositories.interfaces.clickhouse_repository import IClickHouseRepository
 from app.repositories.interfaces.transcript_repository import ITranscriptRepository
 from app.repositories.interfaces.scene_repository import ISceneRepository
 from app.repositories.interfaces.clickhouse_transcript_repository import (
@@ -35,15 +34,6 @@ from app.repositories.firestore.audience_profile_repository import (
 from app.repositories.firestore.content_detection_repository import (
     FirestoreContentDetectionRepository,
 )
-from app.repositories.clickhouse.transcript_index_repository import (
-    ClickHouseTranscriptIndexRepository,
-)
-from app.repositories.clickhouse.scene_index_repository import (
-    ClickHouseSceneIndexRepository,
-)
-from app.repositories.clickhouse.detection_index_repository import (
-    ClickHouseContentDetectionIndexRepository,
-)
 
 from app.repositories.interfaces.visual_spec_repository import IVisualGenerationSpecRepository
 from app.repositories.firestore.visual_spec_repository import FirestoreVisualGenerationSpecRepository
@@ -51,7 +41,6 @@ from app.repositories.memory.visual_spec_repository import InMemoryVisualGenerat
 
 __all__ = [
     "IVideoRepository",
-    "IClickHouseRepository",
     "ITranscriptRepository",
     "ISceneRepository",
     "IClickHouseTranscriptIndexRepository",
@@ -72,7 +61,4 @@ __all__ = [
     "FirestoreAudienceProfileRepository",
     "FirestoreContentDetectionRepository",
     "FirestoreVisualGenerationSpecRepository",
-    "ClickHouseTranscriptIndexRepository",
-    "ClickHouseSceneIndexRepository",
-    "ClickHouseContentDetectionIndexRepository",
 ]

@@ -14,6 +14,7 @@ import {
   ManualDetectionCreateRequest,
 } from "../types/job";
 import { SafeCutJobEvent } from "../types/events";
+import { MarketPolicy } from "../types/policy";
 import { api } from "../lib/api";
 import { useSafeCutJobEvents, SSEConnectionStatus } from "../hooks/useSafeCutJobEvents";
 import { usePlayer } from "./PlayerContext";
@@ -28,6 +29,7 @@ interface JobContextType {
   events: SafeCutJobEvent[];
   selectedItem: TimelineItem | null;
   selectedItemDetail: Record<string, any> | null;
+  marketPolicy: MarketPolicy | null;
   isLoading: boolean;
   isInitialHydrated: boolean;
   isStalled: boolean;
@@ -127,6 +129,7 @@ export function JobProvider({
   const [events, setEvents] = useState<SafeCutJobEvent[]>([]);
   const [selectedItem, setSelectedItem] = useState<TimelineItem | null>(null);
   const [selectedItemDetail, setSelectedItemDetail] = useState<Record<string, any> | null>(null);
+  const [marketPolicy, setMarketPolicy] = useState<MarketPolicy | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isInitialHydrated, setIsInitialHydrated] = useState<boolean>(false);
   const [isStalled, setIsStalled] = useState<boolean>(false);
@@ -219,7 +222,14 @@ export function JobProvider({
       setPlayerSourceVideoStatus(readinessStatus);
 
       // Compute SafeCut Final Render URL
-      const computedSafeCutUrl = jobRec.final_output_url || (jobRec.final_render_id ? `/api/visual-renders/${jobRec.final_render_id}/output` : null);
+      const finalRenderId = jobRec.final_render_id || (snapshot.final_render as any)?.render_id;
+      const computedSafeCutUrl = jobRec.final_output_url || (finalRenderId ? `/api/visual-renders/${finalRenderId}/output` : null);
+      if (finalRenderId && !jobRec.final_render_id) {
+        jobRec.final_render_id = finalRenderId;
+      }
+      if (computedSafeCutUrl && !jobRec.final_output_url) {
+        jobRec.final_output_url = computedSafeCutUrl;
+      }
       if (computedSafeCutUrl) {
         setSafeCutVideoUrlState(computedSafeCutUrl);
       }
@@ -243,6 +253,40 @@ export function JobProvider({
           return merged.slice(0, 150);
         });
       }
+
+      // Load market policy if present in configuration, or auto-fetch policy for project target market
+      const policyId = jobRec.configuration?.policy_id;
+      if (policyId) {
+        api.getPolicy(policyId)
+          .then((p) => setMarketPolicy(p))
+          .catch((err) => {
+            console.warn("[JobContext] Could not load market policy by ID, fetching fresh:", err);
+            const country = (jobRec.configuration as any)?.target_country || "India";
+            const releaseType = (jobRec.configuration as any)?.target_release || "OTT";
+            const audience = (jobRec.configuration as any)?.target_audience || "Family";
+            api.researchPolicy({
+              country,
+              release_type: releaseType,
+              audience,
+              project_id: (jobRec as any).project_id,
+            })
+              .then((fresh) => setMarketPolicy(fresh))
+              .catch((e) => console.warn("[JobContext] Fallback policy fetch failed:", e));
+          });
+      } else {
+        const country = (jobRec.configuration as any)?.target_country || "India";
+        const releaseType = (jobRec.configuration as any)?.target_release || "OTT";
+        const audience = (jobRec.configuration as any)?.target_audience || "Family";
+        api.researchPolicy({
+          country,
+          release_type: releaseType,
+          audience,
+          project_id: (jobRec as any).project_id,
+        })
+          .then((fresh) => setMarketPolicy(fresh))
+          .catch((e) => console.warn("[JobContext] Auto-fetch policy failed:", e));
+      }
+
       setIsInitialHydrated(true);
       setError(null);
     } catch (err: any) {
@@ -318,6 +362,16 @@ export function JobProvider({
               : prev
           );
           break;
+
+        case "POLICY_RESEARCH_COMPLETED": {
+          const pId = event.payload?.policy_id;
+          if (pId) {
+            api.getPolicy(pId)
+              .then((p) => setMarketPolicy(p))
+              .catch((err) => console.warn("[JobContext] Could not load market policy from event:", err));
+          }
+          break;
+        }
 
         case "STAGE_STARTED":
         case "STAGE_PROGRESS":
@@ -638,19 +692,25 @@ export function JobProvider({
         case "RENDER_STARTED":
         case "RENDER_PROGRESS":
         case "RENDER_COMPLETED":
-          if (event.payload?.render_id || event.payload?.output_url) {
-            setJob((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    final_render_id: event.payload.render_id || prev.final_render_id,
-                    final_output_url: event.payload.output_url || prev.final_output_url,
-                    status: event.type === "RENDER_COMPLETED" ? "COMPLETED" : "RENDERING",
-                  }
-                : prev
-            );
+        case "JOB_COMPLETED":
+        case "RERENDER_COMPLETED": {
+          const rId = event.payload?.render_id || event.payload?.job?.final_render_id;
+          const outUrl = event.payload?.output_url || (rId ? `/api/visual-renders/${rId}/output` : undefined);
+          const isDone = ["RENDER_COMPLETED", "JOB_COMPLETED", "RERENDER_COMPLETED"].includes(event.type);
+          setJob((prev) => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              final_render_id: rId || prev.final_render_id,
+              final_output_url: outUrl || prev.final_output_url,
+              status: isDone ? "COMPLETED" : "RENDERING",
+            };
+          });
+          if (outUrl) {
+            setSafeCutVideoUrlState(outUrl);
           }
           break;
+        }
 
         default:
           break;
@@ -1114,6 +1174,7 @@ export function JobProvider({
         events,
         selectedItem,
         selectedItemDetail,
+        marketPolicy,
         isLoading,
         isInitialHydrated,
         isStalled,

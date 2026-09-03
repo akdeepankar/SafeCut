@@ -8,7 +8,7 @@ from app.models.video import VideoRecord
 
 @pytest.mark.asyncio
 async def test_source_endpoint_authenticated_success(async_client: AsyncClient, override_repositories):
-    v_repo, _, _, _, _ = override_repositories
+    v_repo, _, _ = override_repositories
 
     # Seed a video record in our mock repository
     video_id = "vid_test_reg_123"
@@ -41,7 +41,7 @@ async def test_source_endpoint_authenticated_success(async_client: AsyncClient, 
 
 @pytest.mark.asyncio
 async def test_source_endpoint_self_healing(async_client: AsyncClient, override_repositories):
-    v_repo, _, _, _, _ = override_repositories
+    v_repo, _, _ = override_repositories
     video_id = "vid_test_self_heal"
 
     # Ensure no record exists in repository
@@ -93,7 +93,7 @@ async def test_source_endpoint_self_healing(async_client: AsyncClient, override_
 
 @pytest.mark.asyncio
 async def test_get_source_video_url_endpoint(async_client: AsyncClient, override_repositories):
-    v_repo, _, _, _, _ = override_repositories
+    v_repo, _, _ = override_repositories
     video_id = "vid_test_source_url"
 
     rec = VideoRecord(
@@ -142,7 +142,7 @@ async def test_get_source_video_url_endpoint(async_client: AsyncClient, override
 
 @pytest.mark.asyncio
 async def test_media_access_service_strategies_and_streaming(async_client: AsyncClient, override_repositories):
-    v_repo, _, _, _, _ = override_repositories
+    v_repo, _, _ = override_repositories
     video_id = "vid_access_test_999"
 
     rec = VideoRecord(

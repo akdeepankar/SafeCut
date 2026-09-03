@@ -165,17 +165,66 @@ class AdaptationPlannerAgent(BaseAgent):
         if not profile:
             raise AudienceProfileNotFoundError(audience_profile_id)
 
-        # 3. Retrieve scenes
-        scenes = await self.scene_repo.get_by_video_id(video_id)
-        if not scenes:
-            raise ScenesNotFoundError(video_id)
+        # 3. Retrieve scenes (optional in agentic video understanding pipeline)
+        scenes = []
+        try:
+            scenes = await self.scene_repo.get_by_video_id(video_id) or []
+        except Exception:
+            scenes = []
         scenes_by_id: Dict[str, Scene] = {s.scene_id: s for s in scenes}
 
         # 4. Retrieve detections requiring ADAPT or HUMAN_REVIEW
         all_detections = await self.detection_repo.get_detections(video_id)
         if not all_detections:
+            # Check latest analysis if available
+            latest_analysis = await self.detection_repo.get_latest_analysis(video_id, profile.profile_id)
+            if latest_analysis and latest_analysis.detections:
+                all_detections = [
+                    ContentDetection(
+                        detection_id=m.detection_id,
+                        video_id=video_id,
+                        scene_id=m.scene_id or f"moment_{m.detection_id}",
+                        category=m.category.value if hasattr(m.category, "value") else str(m.category),
+                        subtype=m.subtype,
+                        start_ms=m.start_ms,
+                        end_ms=m.end_ms,
+                        confidence=m.confidence,
+                        severity=m.severity,
+                        policy_action=m.policy_action,
+                        description=m.description,
+                        reason=m.reason or m.why_sensitive,
+                        requires_action=m.requires_action,
+                        characters=m.characters,
+                        dialogue=m.dialogue,
+                        context_before=m.context_before,
+                        context_after=m.context_after,
+                        narrative_function=m.narrative_function,
+                        emotional_intent=m.emotional_intent,
+                        why_sensitive=m.why_sensitive,
+                        adaptation_constraints=m.adaptation_constraints,
+                        suggested_strategy=m.suggested_strategy,
+                        audience_profile_id=m.audience_profile_id,
+                        created_at=m.created_at,
+                    )
+                    for m in latest_analysis.detections
+                ]
+
+        if not all_detections:
             logger.info(f"[AdaptationPlannerAgent] No content detections found for video_id={video_id}")
-            raise DetectionsNotFoundError(video_id)
+            # Zero detections is a clean success state for safe footage
+            await self.video_repo.update_status(video_id, VideoStatus.ADAPTATIONS_PLANNED)
+            return AgentExecutionResult(
+                agent_name=self.name,
+                success=True,
+                summary=f"No sensitive content requiring adaptation for video '{video_id}'.",
+                data={
+                    "video_id": video_id,
+                    "status": "adaptations_planned",
+                    "detections_processed": 0,
+                    "plans_created": 0,
+                },
+                execution_time_ms=(time.perf_counter() - start_time) * 1000,
+            )
 
         flagged_detections = [
             d for d in all_detections
@@ -239,22 +288,31 @@ class AdaptationPlannerAgent(BaseAgent):
                 )
             detections_to_process = missing_detections
 
-        # 6. Retrieve narrative analyses & transcript
-        narrative_analyses = await self.narrative_repo.get_analyses(video_id)
+        # 6. Retrieve narrative analyses & transcript (optional)
+        narrative_analyses = []
+        try:
+            narrative_analyses = await self.narrative_repo.get_analyses(video_id) or []
+        except Exception:
+            narrative_analyses = []
         analyses_by_detection_id: Dict[str, NarrativeAnalysis] = {
             a.detection_id: a for a in narrative_analyses
         }
 
-        transcript = await self.transcript_repo.get_by_video_id(video_id)
+        transcript = None
+        try:
+            transcript = await self.transcript_repo.get_by_video_id(video_id)
+        except Exception:
+            transcript = None
 
         # 7. Generate AdaptationPlans
         created_plans: List[AdaptationPlan] = []
         superseded_plans: List[AdaptationPlan] = []
         try:
             for det in detections_to_process:
-                scene = scenes_by_id.get(det.scene_id)
-                if not scene:
-                    continue
+                scene = scenes_by_id.get(det.scene_id) if det.scene_id else None
+                scene_summary = scene.summary if scene else (det.context_before or det.description)
+                scene_transcript = scene.transcript if scene else (det.dialogue or "")
+                scene_visual = scene.visual_description if scene else det.description
 
                 nar_analysis = analyses_by_detection_id.get(det.detection_id)
                 previous_active = existing_active_by_det.get(det.detection_id)
@@ -263,7 +321,7 @@ class AdaptationPlannerAgent(BaseAgent):
                 
                 # Context lookups via MovieContextService if available
                 prev_context, next_context, char_context = [], [], []
-                if self.context_service:
+                if self.context_service and scene and getattr(scene, "scene_id", None):
                     try:
                         prev_scenes = await self.context_service.get_previous_scenes(
                             video_id=video_id, scene_id=scene.scene_id, count=2
@@ -293,8 +351,8 @@ class AdaptationPlannerAgent(BaseAgent):
                     detection_start_ms=det.start_ms,
                     detection_end_ms=det.end_ms,
                     detection_description=det.description,
-                    scene_transcript=scene.transcript,
-                    scene_summary=scene.summary,
+                    scene_transcript=scene_transcript,
+                    scene_summary=scene_summary,
                 )
 
                 word_timestamps = [w.model_dump() for w in (dialogue_ctx.target_words or [])]
@@ -305,6 +363,13 @@ class AdaptationPlannerAgent(BaseAgent):
                                 word_timestamps = [w.model_dump() for w in seg.words]
                             break
 
+                scene_id_val = scene.scene_id if scene else (det.scene_id or f"moment_{det.detection_id}")
+                char_names = [c.name for c in scene.characters] if (scene and scene.characters) else (getattr(det, "characters", []) or [])
+                nar_purpose = nar_analysis.narrative_purpose if nar_analysis else (getattr(det, "narrative_function", None) or scene_summary)
+                emo_intent = nar_analysis.emotional_intent if nar_analysis else (getattr(det, "emotional_intent", None) or "neutral")
+                plot_pres = nar_analysis.plot_information_preserved if nar_analysis else (getattr(det, "adaptation_constraints", []) or [])
+                cont_reqs = nar_analysis.continuity_requirements if nar_analysis else (getattr(det, "adaptation_constraints", []) or [])
+
                 # Human review check (cultural sensitivity or explicit HUMAN_REVIEW action)
                 if det.policy_action == PolicyAction.HUMAN_REVIEW or det.category == ContentCategory.CULTURAL_SENSITIVITY:
                     strategy = AdaptationStrategy.HUMAN_REVIEW
@@ -312,15 +377,17 @@ class AdaptationPlannerAgent(BaseAgent):
                     replacement_content = None
                     sub_label = f" ({det.subtype})" if det.subtype else ""
                     replacement_description = (
-                        f"Human editorial review required for {det.category.value}{sub_label}. "
-                        f"Preserve narrative purpose: {nar_analysis.narrative_purpose if nar_analysis else scene.narrative_purpose}."
+                        f"Human editorial review required for {det.category.value if hasattr(det.category, 'value') else det.category}{sub_label}. "
+                        f"Preserve narrative purpose: {nar_purpose}."
                     )
                     preserved_elements = [
                         f"Cultural / religious context: {det.description}",
-                        f"Narrative purpose: {nar_analysis.narrative_purpose if nar_analysis else scene.narrative_purpose}",
+                        f"Narrative purpose: {nar_purpose}",
                     ]
                     if nar_analysis:
                         preserved_elements.extend(nar_analysis.required_story_state_after_scene)
+                    elif getattr(det, "adaptation_constraints", None):
+                        preserved_elements.extend(det.adaptation_constraints)
                     
                     est_duration_ms = None
                     timing_fit = None
@@ -333,7 +400,7 @@ class AdaptationPlannerAgent(BaseAgent):
                     plan = AdaptationPlan(
                         plan_id=f"plan_{uuid.uuid4().hex[:12]}",
                         video_id=video_id,
-                        scene_id=scene.scene_id,
+                        scene_id=scene_id_val,
                         detection_id=det.detection_id,
                         audience_profile_id=profile.profile_id,
                         status=AdaptationPlanStatus.ACTIVE,
@@ -351,9 +418,17 @@ class AdaptationPlannerAgent(BaseAgent):
                         detection_end_ms=det.end_ms,
                         planned_audio_start_ms=det.start_ms,
                         planned_audio_end_ms=det.end_ms,
-                        original_content=det.description or scene.transcript or scene.summary,
+                        original_content=det.description or scene_transcript or scene_summary,
                         replacement_content=replacement_content,
                         replacement_description=replacement_description,
+                        narrative_goal=nar_purpose,
+                        emotional_goal=emo_intent,
+                        character_requirements=[f"Preserve appearance of {c}" for c in char_names],
+                        camera_requirements=["Maintain source cinematic framing and camera language"],
+                        environment_requirements=["Preserve scene lighting, location, and atmosphere"],
+                        safe_start_frame_timestamp=max(0, det.start_ms - 500),
+                        safe_end_context_timestamp=det.end_ms + 500,
+                        generation_required=False,
                         preserved_narrative_elements=preserved_elements,
                         estimated_replacement_duration_ms=est_duration_ms,
                         timing_fit=timing_fit,
@@ -378,29 +453,29 @@ class AdaptationPlannerAgent(BaseAgent):
                     dur_ms = det.end_ms - det.start_ms
                     payload = await self.adaptation_service.plan_adaptation(
                         video_id=video_id,
-                        scene_id=scene.scene_id,
-                        detection_category=det.category.value,
+                        scene_id=scene_id_val,
+                        detection_category=det.category.value if hasattr(det.category, "value") else str(det.category),
                         detection_subtype=det.subtype,
                         detection_description=det.description,
                         detection_interval={"start_ms": det.start_ms, "end_ms": det.end_ms, "duration_ms": dur_ms},
-                        policy_action=det.policy_action.value,
+                        policy_action=det.policy_action.value if hasattr(det.policy_action, "value") else str(det.policy_action),
                         audience_profile_name=profile.name,
                         audience_profile_id=profile.profile_id,
-                        original_event=nar_analysis.original_event if nar_analysis else scene.summary,
-                        narrative_purpose=nar_analysis.narrative_purpose if nar_analysis else scene.narrative_purpose,
-                        emotional_intent=nar_analysis.emotional_intent if nar_analysis else scene.emotional_tone,
+                        original_event=nar_analysis.original_event if nar_analysis else scene_summary,
+                        narrative_purpose=nar_purpose,
+                        emotional_intent=emo_intent,
                         relationship_before=nar_analysis.character_relationship_state_before if nar_analysis else [],
                         relationship_after=nar_analysis.character_relationship_state_after if nar_analysis else [],
-                        plot_preserved=nar_analysis.plot_information_preserved if nar_analysis else [],
-                        required_story_state=nar_analysis.required_story_state_after_scene if nar_analysis else [],
-                        continuity_requirements=nar_analysis.continuity_requirements if nar_analysis else [],
+                        plot_preserved=plot_pres,
+                        required_story_state=nar_analysis.required_story_state_after_scene if nar_analysis else (getattr(det, "adaptation_constraints", []) or []),
+                        continuity_requirements=cont_reqs,
                         dialogue_dependencies=nar_analysis.dialogue_dependencies if nar_analysis else [],
                         next_scene_dependencies=nar_analysis.next_scene_dependencies if nar_analysis else [],
                         adaptation_freedom=nar_analysis.adaptation_freedom.value if nar_analysis else "medium",
-                        scene_summary=scene.summary,
-                        visual_description=scene.visual_description,
-                        transcript_text=scene.transcript,
-                        character_names=[c.name for c in scene.characters],
+                        scene_summary=scene_summary,
+                        visual_description=scene_visual,
+                        transcript_text=scene_transcript,
+                        character_names=char_names,
                         word_timestamps=word_timestamps,
                         dialogue_context=dialogue_ctx.model_dump(),
                         previous_scenes_context=prev_context,
@@ -488,6 +563,11 @@ class AdaptationPlannerAgent(BaseAgent):
                         )
 
                     preserved_elements = self._validate_preservation(nar_analysis, payload)
+                    if getattr(det, "adaptation_constraints", None):
+                        for c in det.adaptation_constraints:
+                            if c not in preserved_elements:
+                                preserved_elements.append(c)
+
                     vis_reqs = payload.visual_continuity_requirements
                     audio_reqs = payload.audio_requirements
                     gen_reqs = payload.generation_requirements
@@ -496,11 +576,17 @@ class AdaptationPlannerAgent(BaseAgent):
                     adaptation_risk = AdaptationRisk[risk_str] if risk_str in AdaptationRisk.__members__ else AdaptationRisk.LOW
                     confidence = payload.confidence
 
+                    is_gen_required = strategy in (
+                        AdaptationStrategy.VISUAL_REPLACEMENT,
+                        AdaptationStrategy.IMPLIED_ACTION,
+                        AdaptationStrategy.CUTAWAY,
+                    )
+
                     # Build AdaptationPlan
                     plan = AdaptationPlan(
                         plan_id=f"plan_{uuid.uuid4().hex[:12]}",
                         video_id=video_id,
-                        scene_id=scene.scene_id,
+                        scene_id=scene_id_val,
                         detection_id=det.detection_id,
                         audience_profile_id=profile.profile_id,
                         status=AdaptationPlanStatus.ACTIVE,
@@ -516,9 +602,18 @@ class AdaptationPlannerAgent(BaseAgent):
                         original_duration_ms=det.end_ms - det.start_ms,
                         detection_start_ms=det.start_ms,
                         detection_end_ms=det.end_ms,
-                        original_content=det.description or scene.transcript or scene.summary,
+                        original_content=det.description or scene_transcript or scene_summary,
                         replacement_content=replacement_content,
                         replacement_description=replacement_description,
+                        narrative_goal=nar_purpose,
+                        emotional_goal=emo_intent,
+                        character_requirements=[f"Preserve character visual identity of {c}" for c in char_names],
+                        camera_requirements=["Maintain source cinematic shot framing, angle, and lighting"],
+                        environment_requirements=["Preserve scene location, set dressing, and color palette"],
+                        safe_start_frame_timestamp=max(0, det.start_ms - 500),
+                        safe_end_context_timestamp=det.end_ms + 500,
+                        generation_required=is_gen_required,
+                        generation_prompt_seed=replacement_description or replacement_content or f"Cinematic replacement adapting {det.description}",
                         dialogue_rewrite_scope=dialogue_scope,
                         sentence_context_before=sentence_before,
                         original_target_text=orig_target_text,

@@ -59,77 +59,11 @@ class VisualConditioningSelector:
             first_active_ts = spec.raw_action_start_ms
             last_active_ts = spec.raw_action_end_ms
 
-        # 3. First Frame Selection: Latest high-confidence APPROACH before first ACTION_ACTIVE
-        approach_obs = [
-            o for o in observations
-            if o.state == ActionPointState.APPROACH and (first_active_ts is None or o.timestamp_ms < first_active_ts)
-        ]
-        before_obs = [
-            o for o in observations
-            if o.state == ActionPointState.BEFORE_ACTION and (first_active_ts is None or o.timestamp_ms < first_active_ts)
-        ]
+        # 3. First Frame Selection: Start of the selected timeline interval
+        first_frame_ms = max(0, effective_start_ms)
 
-        first_frame_ms: Optional[int] = None
-
-        if attempt == 1:
-            # Preferred: latest high-confidence approach frame immediately before action
-            if approach_obs:
-                # Sort descending by timestamp to get latest
-                sorted_approach = sorted(approach_obs, key=lambda x: x.timestamp_ms, reverse=True)
-                first_frame_ms = sorted_approach[0].timestamp_ms
-            elif before_obs:
-                sorted_before = sorted(before_obs, key=lambda x: x.timestamp_ms, reverse=True)
-                first_frame_ms = sorted_before[0].timestamp_ms
-            else:
-                first_frame_ms = max(0, (first_active_ts or effective_start_ms) - 200)
-
-        elif attempt == 2:
-            # Adaptive Retry: Shift slightly earlier to avoid any residual pre-contact frame bias
-            if len(approach_obs) > 1:
-                # Pick an earlier approach frame
-                sorted_approach = sorted(approach_obs, key=lambda x: x.timestamp_ms)
-                first_frame_ms = sorted_approach[0].timestamp_ms
-            elif before_obs:
-                sorted_before = sorted(before_obs, key=lambda x: x.timestamp_ms, reverse=True)
-                first_frame_ms = sorted_before[0].timestamp_ms
-            else:
-                first_frame_ms = max(0, (first_active_ts or effective_start_ms) - 500)
-
-        else:
-            # Attempt 3: Earliest pre-action approach or refined start
-            if before_obs:
-                first_frame_ms = before_obs[0].timestamp_ms
-            elif approach_obs:
-                first_frame_ms = approach_obs[0].timestamp_ms
-            else:
-                first_frame_ms = effective_start_ms
-
-        # Strict safety check: Never condition on ACTION_ACTIVE
-        if first_active_ts is not None and first_frame_ms is not None and first_frame_ms >= first_active_ts:
-            logger.warning(
-                f"[VisualConditioningSelector] first_frame_ms ({first_frame_ms}ms) >= first_active_ts ({first_active_ts}ms). Clamping to pre-action."
-            )
-            first_frame_ms = max(0, first_active_ts - 200)
-
-        # 4. Last Frame Selection: ONLY if valid high-confidence clean AFTER_ACTION exists
-        last_frame_ms: Optional[int] = None
-        if last_active_ts is not None:
-            after_obs = [
-                o for o in observations
-                if o.state == ActionPointState.AFTER_ACTION and o.timestamp_ms > last_active_ts
-            ]
-            valid_after = []
-            for o in after_obs:
-                # Must be strictly before black frames / effective end
-                if o.timestamp_ms <= effective_end_ms:
-                    # Check description does not mention prohibited terms
-                    desc = (o.description or "").lower()
-                    if not any(w in desc for w in ["kiss", "lip", "mouth", "touching", "embrace"]):
-                        valid_after.append(o)
-
-            if valid_after:
-                # Found valid clean post-action frame
-                last_frame_ms = valid_after[0].timestamp_ms
+        # 4. Last Frame Selection: End of the selected timeline interval (+2s window)
+        last_frame_ms = max(first_frame_ms + 100, effective_end_ms)
 
         # 5. Reference Asset Frames: Clean pre-action frames only
         ref_candidates = [
@@ -137,10 +71,8 @@ class VisualConditioningSelector:
             if o.state in (ActionPointState.BEFORE_ACTION, ActionPointState.APPROACH)
             and (first_active_ts is None or o.timestamp_ms < first_active_ts)
         ]
-        # Deduplicate and pick representative evenly-spaced subset
         unique_refs = sorted(list(set(ref_candidates)))
         if len(unique_refs) > 4:
-            # Pick up to 4 evenly spaced pre-action frames
             step = max(1, len(unique_refs) // 4)
             reference_frame_ms_list = unique_refs[::step][:4]
             if unique_refs[-1] not in reference_frame_ms_list:
@@ -148,17 +80,16 @@ class VisualConditioningSelector:
         else:
             reference_frame_ms_list = unique_refs
 
-        # Ensure no ACTION_ACTIVE timestamp in reference frames
         if first_active_ts is not None:
             reference_frame_ms_list = [t for t in reference_frame_ms_list if t < first_active_ts]
 
-        # 6. Mode Decision
+        # 6. Mode Decision: Default to FIRST_AND_LAST_FRAME interpolation
         if first_frame_ms is not None and last_frame_ms is not None:
             generation_mode = "FIRST_AND_LAST_FRAME"
-            reason = f"Clean pre-action first frame ({first_frame_ms}ms) and valid post-action last frame ({last_frame_ms}ms) available."
+            reason = f"Timeline first frame ({first_frame_ms}ms) and last frame ({last_frame_ms}ms) selected for interpolation generation."
         elif first_frame_ms is not None:
             generation_mode = "FIRST_FRAME_ONLY"
-            reason = f"Clean pre-action first frame ({first_frame_ms}ms) selected. No valid clean post-action last frame exists."
+            reason = f"Timeline first frame ({first_frame_ms}ms) selected."
         elif reference_frame_ms_list:
             generation_mode = "REFERENCE_IMAGES"
             reason = f"Conditioning on clean reference asset images ({reference_frame_ms_list})."

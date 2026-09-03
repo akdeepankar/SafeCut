@@ -25,10 +25,8 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-// Detect if we should use local mock fallback mode
-const isMockMode =
-  !process.env.NEXT_PUBLIC_FIREBASE_API_KEY ||
-  process.env.NEXT_PUBLIC_FIREBASE_API_KEY === "mock-api-key-safecut";
+// Detect if we should use local mock fallback mode (only if explicitly enabled)
+const isMockMode = process.env.NEXT_PUBLIC_USE_MOCK_AUTH === "true";
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<SimpleUser | null>(null);
@@ -80,7 +78,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setAuthState("SIGNED_OUT");
         }
       };
-      
+
       let cleanup: (() => void) | undefined;
       initFirebase().then((unsub) => {
         if (unsub) cleanup = unsub;

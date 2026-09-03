@@ -151,7 +151,8 @@ export function useSafeCutJobEvents(
     }
 
     const query = lastSequenceRef.current > 0 ? `?last_event_id=${lastSequenceRef.current}` : "";
-    const url = `/api/jobs/${jobId}/events${query}`;
+    const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+    const url = `${apiBase}/api/jobs/${jobId}/events${query}`;
 
     updateStatus(retryCountRef.current > 0 ? "reconnecting" : "connecting");
 

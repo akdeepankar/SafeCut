@@ -20,11 +20,13 @@ import {
   Search,
   Activity,
   AlertTriangle,
+  UploadCloud,
 } from "lucide-react";
 import { Button } from "../components/common/Button";
 import { AudienceSelector } from "../components/landing/AudienceSelector";
-import { DetectionPrecisionSelector } from "../components/landing/DetectionPrecisionSelector";
 import { AdvancedSettings } from "../components/landing/AdvancedSettings";
+import { MarketConfigPanel, MarketConfig } from "../components/landing/MarketConfigPanel";
+import { MarketPolicy } from "../types/policy";
 
 // A modular inline listener that automatically refetches the projects list (Requirement 8)
 // when any background job reaches a complete/resolved state.
@@ -51,6 +53,9 @@ export default function HomePage() {
   // Workspace states
   const [projects, setProjects] = useState<any[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(true);
+  const [loadedVideos, setLoadedVideos] = useState<any[]>([]);
+  const [videosLoading, setVideosLoading] = useState(true);
+  const [isUploading, setIsUploading] = useState(false);
   
   // Create Project inputs
   const [sourceUrl, setSourceUrl] = useState("");
@@ -58,8 +63,15 @@ export default function HomePage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Precision / Advanced settings
-  const [precision, setPrecision] = useState<string>("BALANCED");
+  // Market policy
+  const [marketConfig, setMarketConfig] = useState<MarketConfig>({
+    country: "India",
+    releaseType: "Streaming",
+    audience: "Family",
+  });
+  const [selectedPolicyId, setSelectedPolicyId] = useState<string | null>(null);
+
+  // Advanced settings
   const [autoExecuteLowRisk, setAutoExecuteLowRisk] = useState(true);
   const [pauseBeforeGeneration, setPauseBeforeGeneration] = useState(false);
   const [visualProvider, setVisualProvider] = useState("vertex_ai_veo");
@@ -69,6 +81,7 @@ export default function HomePage() {
   useEffect(() => {
     if (authState === "SIGNED_IN" || authState === "GUEST") {
       loadProjects();
+      loadVideos();
     }
   }, [authState, user]);
 
@@ -84,11 +97,43 @@ export default function HomePage() {
     }
   }, []);
 
+  const loadVideos = useCallback(async () => {
+    try {
+      setVideosLoading(true);
+      const list = await api.listVideos();
+      setLoadedVideos(list || []);
+    } catch (err) {
+      console.error("Failed to load videos list:", err);
+    } finally {
+      setVideosLoading(false);
+    }
+  }, []);
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    try {
+      setIsUploading(true);
+      setErrorMessage(null);
+      const uploadedRecord = await api.uploadVideo(file);
+      setSourceUrl(uploadedRecord.source_url);
+      
+      // Refresh list of loaded videos
+      await loadVideos();
+    } catch (err: any) {
+      console.error("File upload failed:", err);
+      setErrorMessage(err.message || "Failed to upload video file.");
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanUrl = sourceUrl.trim();
     if (!cleanUrl) {
-      setErrorMessage("Please enter a valid YouTube link.");
+      setErrorMessage("Please enter a valid video link (YouTube or direct GCS/MP4 URL).");
       return;
     }
 
@@ -100,11 +145,14 @@ export default function HomePage() {
       const project = await api.createProject({
         source_url: cleanUrl,
         audience_profile_id: audienceId,
-        precision,
         auto_execute_low_risk: autoExecuteLowRisk,
         pause_before_generation: pauseBeforeGeneration,
         visual_provider: visualProvider,
         visual_model: visualModel,
+        country: marketConfig.country,
+        release_type: marketConfig.releaseType,
+        audience: marketConfig.audience,
+        policy_id: selectedPolicyId || undefined,
       });
 
       // Route immediately to the editor for this project's active job
@@ -315,16 +363,31 @@ export default function HomePage() {
                 New SafeCut Project
               </div>
               <p className="text-xs text-zinc-400">
-                Adapt a new YouTube video for custom audience safety criteria.
+                Adapt a new YouTube video or direct GCS / MP4 video URL for custom audience safety criteria.
               </p>
             </div>
-
+ 
             <form onSubmit={handleCreateProject} className="space-y-5">
               {/* Source video URL */}
               <div className="space-y-2">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-                  YouTube URL
-                </label>
+                <div className="flex justify-between items-center">
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                    Video URL (YouTube or direct GCS Link)
+                  </label>
+                  
+                  {/* File Upload Selector */}
+                  <label className="text-[10px] font-bold text-red-500 hover:text-red-400 cursor-pointer uppercase flex items-center gap-1">
+                    <UploadCloud className="w-3.5 h-3.5" />
+                    {isUploading ? "Uploading..." : "Upload File"}
+                    <input
+                      type="file"
+                      accept="video/mp4,video/*"
+                      onChange={handleFileUpload}
+                      className="hidden"
+                      disabled={isUploading || isSubmitting}
+                    />
+                  </label>
+                </div>
                 <input
                   type="text"
                   value={sourceUrl}
@@ -332,11 +395,12 @@ export default function HomePage() {
                     setSourceUrl(e.target.value);
                     if (errorMessage) setErrorMessage(null);
                   }}
-                  placeholder="https://youtube.com/watch?v=..."
+                  placeholder="e.g. https://storage.googleapis.com/... or https://youtube.com/watch?v=..."
                   className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-3 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:ring-1.5 focus:ring-red-500/50 transition font-mono"
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || isUploading}
                 />
               </div>
+
 
               {/* Target Audience Profile */}
               <div className="space-y-2">
@@ -345,32 +409,20 @@ export default function HomePage() {
                 </label>
                 <AudienceSelector
                   selectedId={audienceId}
-                  onSelect={(id: string) => setAudienceId(id)}
+                  onSelect={(id: string) => {
+                    setAudienceId(id);
+                    setMarketConfig((prev) => ({ ...prev, audience: id }));
+                  }}
                 />
               </div>
 
-              {/* Precision */}
-              <div className="space-y-2">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-                  Detection Precision
-                </label>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {["FAST", "BALANCED", "THOROUGH"].map((level) => (
-                    <button
-                      key={level}
-                      type="button"
-                      onClick={() => setPrecision(level)}
-                      className={`py-2 rounded-xl text-xs font-semibold uppercase border transition-all ${
-                        precision === level
-                          ? "bg-red-950/40 border-red-500/40 text-red-400"
-                          : "bg-zinc-950 border-zinc-800 text-zinc-500 hover:text-zinc-300"
-                      }`}
-                    >
-                      {level.toLowerCase()}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              {/* Adapt For Card */}
+              <MarketConfigPanel
+                country={marketConfig.country}
+                releaseType={marketConfig.releaseType}
+                audience={marketConfig.audience}
+                onChange={setMarketConfig}
+              />
 
               {errorMessage && (
                 <div className="p-3 bg-red-950/40 border border-red-900/40 rounded-xl text-xs text-red-400">

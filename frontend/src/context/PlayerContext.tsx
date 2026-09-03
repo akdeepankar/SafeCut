@@ -174,7 +174,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return p;
   }, []);
 
-  const resolveSafecutVideoUrl = useCallback(async (finalRenderId: string, force: boolean = false): Promise<string | null> => {
+  const resolveSafecutVideoUrl = useCallback(async (renderIdOrUrl: string, force: boolean = false): Promise<string | null> => {
+    if (!renderIdOrUrl) return null;
+
+    // Direct URL support
+    if (renderIdOrUrl.startsWith("http://") || renderIdOrUrl.startsWith("https://") || renderIdOrUrl.startsWith("/")) {
+      const fullUrl = renderIdOrUrl.startsWith("/") && process.env.NEXT_PUBLIC_API_URL
+        ? `${process.env.NEXT_PUBLIC_API_URL}${renderIdOrUrl}`
+        : renderIdOrUrl;
+      resolvedSafecutUrlRef.current = fullUrl;
+      setSafecutVideoUrlState(fullUrl);
+      return fullUrl;
+    }
+
     const now = Date.now();
     if (
       !force &&
@@ -191,13 +203,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       return safecutPromiseRef.current;
     }
 
-    console.log("[PlayerContext] Requesting fresh safecut video URL for renderId:", finalRenderId);
+    console.log("[PlayerContext] Requesting fresh safecut video URL for renderId/url:", renderIdOrUrl);
     const p = (async () => {
       try {
-        const media = await api.getRenderMediaUrl(finalRenderId);
-        if (media.access_strategy && media.access_strategy !== "GCS_SIGNED_URL" && media.access_strategy !== "LOCAL_DEV_PLAYBACK") {
-          throw new Error("MEDIA_SIGNING_UNAVAILABLE");
-        }
+        const media = await api.getRenderMediaUrl(renderIdOrUrl);
         const expiresAtMs = media.expires_at ? new Date(media.expires_at).getTime() : now + 30 * 60 * 1000;
         
         resolvedSafecutUrlRef.current = media.url;
@@ -206,8 +215,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setSafecutVideoUrlState(media.url);
         return media.url;
       } catch (err) {
-        console.error("[PlayerContext] Failed to resolve final render URL:", err);
-        throw err;
+        console.warn("[PlayerContext] getRenderMediaUrl failed, using direct output route fallback:", err);
+        const fallbackUrl = `${process.env.NEXT_PUBLIC_API_URL || ""}/api/visual-renders/${renderIdOrUrl}/output`;
+        resolvedSafecutUrlRef.current = fallbackUrl;
+        safecutExpiresAtRef.current = now + 30 * 60 * 1000;
+        setSafecutVideoUrlState(fallbackUrl);
+        return fallbackUrl;
       } finally {
         safecutPromiseRef.current = null;
       }
@@ -259,14 +272,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const setVolume = useCallback((val: number) => {
     const clamped = Math.max(0, Math.min(1, val));
     setVolumeState(clamped);
+    if (clamped > 0 && isMuted) {
+      setIsMuted(false);
+    }
     if (videoRef.current) {
       videoRef.current.volume = clamped;
     }
     if (comparisonVideoRef.current) {
       comparisonVideoRef.current.volume = clamped;
-    }
-    if (clamped > 0 && isMuted) {
-      setIsMuted(false);
     }
   }, [isMuted]);
 
@@ -298,6 +311,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         videoRef.current.muted = currentMuted;
         if (wasPlaying) {
           videoRef.current.play().catch(() => {});
+        }
+      }
+      if (comparisonVideoRef.current && mode === "side_by_side") {
+        comparisonVideoRef.current.currentTime = currentMs / 1000;
+        comparisonVideoRef.current.muted = true;
+        if (wasPlaying) {
+          comparisonVideoRef.current.play().catch(() => {});
         }
       }
     }, 60);

@@ -36,6 +36,7 @@ function EditorContent() {
   } = useJob();
 
   const {
+    safecutVideoUrl,
     resolveOriginalVideoUrl,
     resolveSafecutVideoUrl,
     setSourceVideoStatus,
@@ -49,7 +50,7 @@ function EditorContent() {
     video?.local_video_path ||
     (job?.stages || []).some((s: any) => s.stage === "SOURCE_MEDIA" && s.status === "COMPLETED")
   );
-  const finalRenderId = job?.final_render_id;
+  const finalRenderTarget = job?.final_render_id || (job as any)?.final_render?.render_id || job?.final_output_url;
 
   // Synchronize video sources into PlayerContext (stable dependencies)
   useEffect(() => {
@@ -65,10 +66,10 @@ function EditorContent() {
         console.error("Failed to retrieve signed source video URL:", err);
       }
 
-      if (finalRenderId) {
+      if (finalRenderTarget) {
         try {
-          console.log(`[SafeCut Player] Resolving signed URL once via cache for final render '${finalRenderId}'...`);
-          await resolveSafecutVideoUrl(finalRenderId);
+          console.log(`[SafeCut Player] Resolving signed URL once via cache for final render '${finalRenderTarget}'...`);
+          await resolveSafecutVideoUrl(finalRenderTarget);
         } catch (err) {
           console.error("Failed to retrieve signed render video URL:", err);
         }
@@ -86,7 +87,7 @@ function EditorContent() {
     return () => {
       isSubscribed = false;
     };
-  }, [targetVideoId, isReady, finalRenderId, resolveOriginalVideoUrl, resolveSafecutVideoUrl, setSourceVideoStatus, setDurationMs, video?.duration_ms]);
+  }, [targetVideoId, isReady, finalRenderTarget, resolveOriginalVideoUrl, resolveSafecutVideoUrl, setSourceVideoStatus, setDurationMs, video?.duration_ms]);
 
   if (isLoading && !isInitialHydrated) {
     return (
@@ -108,7 +109,13 @@ function EditorContent() {
     );
   }
 
-  const hasSafecutRender = Boolean(job?.final_output_url || job?.final_render_id);
+  const hasSafecutRender = Boolean(
+    job?.final_output_url ||
+    job?.final_render_id ||
+    safecutVideoUrl ||
+    job?.status === "COMPLETED" ||
+    (job?.stages || []).some((s: any) => s.stage === "FINAL_RENDER" && s.status === "COMPLETED")
+  );
 
   return (
     <div className="flex flex-col h-screen w-screen bg-zinc-950 text-zinc-100 overflow-hidden select-none">

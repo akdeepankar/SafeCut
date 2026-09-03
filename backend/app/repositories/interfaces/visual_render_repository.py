@@ -32,6 +32,11 @@ class IVisualRenderRepository(ABC):
         pass
 
     @abstractmethod
+    async def list_renders_for_video(self, video_id: str) -> List[VisualAdaptationRender]:
+        """Retrieves all visual renders for a video."""
+        pass
+
+    @abstractmethod
     async def find_render_by_id(self, render_id: str) -> Optional[Tuple[str, VisualAdaptationRender]]:
         """Searches across all videos for a visual render by render_id. Returns (video_id, render) or None."""
         pass

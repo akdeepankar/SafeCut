@@ -13,7 +13,7 @@ import {
 import { SafeCutJobEvent } from "../types/events";
 import { AudienceProfile } from "../types/audience";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 class SafeCutApiClient {
   private async request<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -25,6 +25,24 @@ class SafeCutApiClient {
       const { auth } = await import("./firebase");
       if (auth.currentUser) {
         token = await auth.currentUser.getIdToken();
+      } else {
+        // Wait up to 3s for Firebase to restore session from IndexedDB before giving up
+        token = await new Promise<string | null>((resolve) => {
+          const timeout = setTimeout(() => {
+            unsubscribe();
+            console.warn("[API] No Firebase user after 3s wait — sending unauthenticated request");
+            resolve(null);
+          }, 3000);
+          const unsubscribe = auth.onAuthStateChanged((user) => {
+            clearTimeout(timeout);
+            unsubscribe();
+            if (user) {
+              user.getIdToken().then(resolve).catch(() => resolve(null));
+            } else {
+              resolve(null);
+            }
+          });
+        });
       }
     } catch (err) {
       console.warn("Failed to retrieve Firebase ID token:", err);
@@ -46,7 +64,12 @@ class SafeCutApiClient {
       let errorMessage = `HTTP error ${res.status}`;
       try {
         const errorJson = await res.json();
-        errorMessage = errorJson.detail || errorJson.message || errorMessage;
+        const raw = errorJson.detail ?? errorJson.message;
+        if (typeof raw === "string") {
+          errorMessage = raw;
+        } else if (raw !== undefined && raw !== null) {
+          errorMessage = JSON.stringify(raw);
+        }
       } catch {
         // use fallback text
       }
@@ -65,6 +88,10 @@ class SafeCutApiClient {
     pause_before_generation?: boolean;
     visual_provider?: string;
     visual_model?: string;
+    country?: string;
+    release_type?: string;
+    audience?: string;
+    policy_id?: string;
   }): Promise<any> {
     return this.request<any>("/api/projects", {
       method: "POST",
@@ -74,6 +101,44 @@ class SafeCutApiClient {
 
   async listProjects(): Promise<any[]> {
     return this.request<any[]>("/api/projects");
+  }
+
+  async listVideos(): Promise<any[]> {
+    return this.request<any[]>("/api/videos");
+  }
+
+  async uploadVideo(file: File): Promise<any> {
+    const formData = new FormData();
+    formData.append("file", file);
+    
+    // Direct backend URL to bypass Next.js API route 1MB payload limits
+    const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+    const url = `${API_BASE}/api/videos/upload`;
+    
+    let token: string | null = null;
+    try {
+      const { auth } = await import("./firebase");
+      if (auth.currentUser) {
+        token = await auth.currentUser.getIdToken();
+      }
+    } catch {}
+
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+
+    const res = await fetch(url, {
+      method: "POST",
+      headers,
+      body: formData,
+    });
+
+    if (!res.ok) {
+      throw new Error(`Upload failed with status ${res.status}`);
+    }
+
+    return await res.json();
   }
 
   async getProject(projectId: string): Promise<any> {
@@ -234,6 +299,18 @@ class SafeCutApiClient {
 
   async getVisualRenderDownloadUrl(renderId: string): Promise<{ render_id: string; url: string; filename: string; content_type: string; expires_at: string }> {
     return this.request<{ render_id: string; url: string; filename: string; content_type: string; expires_at: string }>(`/api/visual-renders/${renderId}/download-url`);
+  }
+
+  // Market Policy Research
+  async researchPolicy(req: import('../types/policy').ResearchPolicyRequest): Promise<import('../types/policy').MarketPolicy> {
+    return this.request<import('../types/policy').MarketPolicy>('/api/policies/research', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    });
+  }
+
+  async getPolicy(policyId: string): Promise<import('../types/policy').MarketPolicy> {
+    return this.request<import('../types/policy').MarketPolicy>(`/api/policies/${policyId}`);
   }
 }
 

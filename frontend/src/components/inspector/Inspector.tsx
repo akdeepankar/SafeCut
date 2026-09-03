@@ -8,8 +8,9 @@ import { NarrativeInspector } from "./NarrativeInspector";
 import { VisualComparison } from "./VisualComparison";
 import { AudioComparison } from "./AudioComparison";
 import { ModelSelectorModal } from "./ModelSelectorModal";
+import { ResearchPolicyInspector } from "./ResearchPolicyInspector";
 import { ReviewPanel } from "../review/ReviewPanel";
-import { ShieldAlert, BookOpen, Sparkles, Film, Info, AlertTriangle, ArrowRight, ShieldCheck } from "lucide-react";
+import { ShieldAlert, BookOpen, Sparkles, Film, Info, AlertTriangle, ArrowRight, ShieldCheck, Globe } from "lucide-react";
 import { Button } from "../common/Button";
 import { cn } from "../../lib/utils";
 
@@ -19,6 +20,7 @@ export const Inspector: React.FC = () => {
     video,
     selectedItem,
     selectedItemDetail,
+    marketPolicy,
     resolveReview,
     regenerateAdaptation,
     showModelSelectorModal,
@@ -31,7 +33,8 @@ export const Inspector: React.FC = () => {
   } = useJob();
   const { seekTo } = usePlayer();
 
-  const [activeTab, setActiveTab] = useState<"detection" | "narrative" | "adaptation">("detection");
+  const [activeTab, setActiveTab] = useState<"detection" | "narrative" | "adaptation" | "policy">("detection");
+  const [showPolicyModalView, setShowPolicyModalView] = useState<boolean>(false);
 
   // If Review Panel is explicitly opened, render ReviewPanel
   if (reviewPanelOpen) {
@@ -40,6 +43,33 @@ export const Inspector: React.FC = () => {
 
   if (!selectedItem) {
     const isNoChange = Boolean(job?.no_changes_required || (job?.status === "COMPLETED" && job?.detections_count === 0));
+
+    if (showPolicyModalView) {
+      return (
+        <div className="h-full flex flex-col bg-zinc-950 overflow-hidden">
+          <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900/60 px-4 py-2.5">
+            <div className="flex items-center gap-2">
+              <img
+                src="https://www.nasdaqprivatemarket.com/wp-content/uploads/2025/09/Parallel_logo.jpg"
+                alt="Parallel"
+                className="w-4 h-4 rounded-sm object-cover"
+              />
+              <span className="text-xs font-bold text-white">Market Compliance Policy</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowPolicyModalView(false)}
+              className="text-xs text-zinc-400 hover:text-white px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 cursor-pointer"
+            >
+              Back to Timeline
+            </button>
+          </div>
+          <div className="flex-1 p-5 overflow-y-auto">
+            <ResearchPolicyInspector policy={marketPolicy} />
+          </div>
+        </div>
+      );
+    }
 
     return (
       <div className="h-full flex flex-col items-center justify-center p-8 text-center bg-zinc-950 text-zinc-500 space-y-3 select-none">
@@ -57,33 +87,49 @@ export const Inspector: React.FC = () => {
             : "Click any detected region or adaptation on the timeline to inspect the scene, understand its story context, and preview generated alternatives."}
         </p>
 
-        {isNoChange && (
-          <div className="pt-2 flex items-center justify-center gap-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                const dur = video?.duration_ms || 30000;
-                setManualSelectionRange({ startMs: 0, endMs: Math.min(dur, 5000) });
-                setShowManualModal(true);
-              }}
-              className="text-xs cursor-pointer"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 mr-1 text-zinc-400" />
-              <span>Review manually</span>
-            </Button>
+        <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => setShowPolicyModalView(true)}
+            className="text-xs cursor-pointer flex items-center gap-1.5 border-zinc-700 hover:border-zinc-500"
+          >
+            <img
+              src="https://www.nasdaqprivatemarket.com/wp-content/uploads/2025/09/Parallel_logo.jpg"
+              alt="Parallel"
+              className="w-3.5 h-3.5 rounded-sm object-cover"
+            />
+            <span>View Parallel Policy</span>
+          </Button>
 
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={() => setShowScanAgainModal(true)}
-              className="text-xs cursor-pointer bg-red-600 hover:bg-red-500"
-            >
-              <Sparkles className="w-3.5 h-3.5 mr-1" />
-              <span>Scan Again</span>
-            </Button>
-          </div>
-        )}
+          {isNoChange && (
+            <>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  const dur = video?.duration_ms || 30000;
+                  setManualSelectionRange({ startMs: 0, endMs: Math.min(dur, 5000) });
+                  setShowManualModal(true);
+                }}
+                className="text-xs cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 mr-1 text-zinc-400" />
+                <span>Review manually</span>
+              </Button>
+
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => setShowScanAgainModal(true)}
+                className="text-xs cursor-pointer bg-red-600 hover:bg-red-500"
+              >
+                <Sparkles className="w-3.5 h-3.5 mr-1" />
+                <span>Scan Again</span>
+              </Button>
+            </>
+          )}
+        </div>
       </div>
     );
   }
@@ -119,12 +165,12 @@ export const Inspector: React.FC = () => {
       )}
 
       {/* Inspector Tabs */}
-      <div className="flex items-center border-b border-zinc-800 bg-zinc-900/60 px-4">
+      <div className="flex items-center border-b border-zinc-800 bg-zinc-900/60 px-4 overflow-x-auto">
         <button
           type="button"
           onClick={() => setActiveTab("detection")}
           className={cn(
-            "px-3 py-3 text-xs font-semibold border-b-2 transition flex items-center gap-1.5 cursor-pointer",
+            "px-3 py-3 text-xs font-semibold border-b-2 transition flex items-center gap-1.5 cursor-pointer flex-shrink-0",
             activeTab === "detection"
               ? "border-red-500 text-white"
               : "border-transparent text-zinc-400 hover:text-zinc-200"
@@ -138,7 +184,7 @@ export const Inspector: React.FC = () => {
           type="button"
           onClick={() => setActiveTab("narrative")}
           className={cn(
-            "px-3 py-3 text-xs font-semibold border-b-2 transition flex items-center gap-1.5 cursor-pointer",
+            "px-3 py-3 text-xs font-semibold border-b-2 transition flex items-center gap-1.5 cursor-pointer flex-shrink-0",
             activeTab === "narrative"
               ? "border-indigo-500 text-white"
               : "border-transparent text-zinc-400 hover:text-zinc-200"
@@ -152,7 +198,7 @@ export const Inspector: React.FC = () => {
           type="button"
           onClick={() => setActiveTab("adaptation")}
           className={cn(
-            "px-3 py-3 text-xs font-semibold border-b-2 transition flex items-center gap-1.5 cursor-pointer",
+            "px-3 py-3 text-xs font-semibold border-b-2 transition flex items-center gap-1.5 cursor-pointer flex-shrink-0",
             activeTab === "adaptation"
               ? "border-emerald-500 text-white"
               : "border-transparent text-zinc-400 hover:text-zinc-200"
@@ -160,6 +206,24 @@ export const Inspector: React.FC = () => {
         >
           <Sparkles className="w-3.5 h-3.5" />
           <span>Safe Alternative</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab("policy")}
+          className={cn(
+            "px-3 py-3 text-xs font-semibold border-b-2 transition flex items-center gap-1.5 cursor-pointer flex-shrink-0",
+            activeTab === "policy"
+              ? "border-emerald-500 text-white"
+              : "border-transparent text-zinc-400 hover:text-zinc-200"
+          )}
+        >
+          <img
+            src="https://www.nasdaqprivatemarket.com/wp-content/uploads/2025/09/Parallel_logo.jpg"
+            alt="Parallel"
+            className="w-3.5 h-3.5 rounded-sm object-cover"
+          />
+          <span>Parallel Policy</span>
         </button>
       </div>
 
@@ -210,6 +274,10 @@ export const Inspector: React.FC = () => {
               onChangeModel={() => setShowModelSelectorModal(true)}
             />
           )
+        )}
+
+        {activeTab === "policy" && (
+          <ResearchPolicyInspector policy={marketPolicy} />
         )}
       </div>
 

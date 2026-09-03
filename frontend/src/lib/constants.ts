@@ -2,22 +2,26 @@ import { PipelineStage, StageStatus, TimelineItemType, TimelineItemStatus } from
 
 export const STAGE_DISPLAY_NAMES: Record<PipelineStage, string> = {
   IMPORT: "Importing Video",
-  SOURCE_MEDIA: "Preparing Source Footage",
+  SOURCE_MEDIA: "Preparing Video",
+  POLICY_RESEARCH: "Researching Market Policy",
+  VIDEO_UNDERSTANDING: "Understanding Video",
   TRANSCRIPTION: "Transcribing Dialogue",
   SCENE_ANALYSIS: "Understanding Scenes",
   INDEXING: "Building Scene Memory",
   CONTENT_DETECTION: "Checking Sensitive Moments",
   NARRATIVE_ANALYSIS: "Understanding the Story",
-  ADAPTATION_PLANNING: "Planning Safe Alternatives",
+  ADAPTATION_PLANNING: "Planning Adaptations",
   REVIEW: "Awaiting Review Decision",
-  ADAPTATION_EXECUTION: "Generating Safe Adaptations",
+  ADAPTATION_EXECUTION: "Generating Alternatives",
   VALIDATION: "Validating Story Integrity",
-  FINAL_RENDER: "Preparing Final SafeCut Version",
+  FINAL_RENDER: "Rendering Final Video",
 };
 
 export const STAGE_DESCRIPTIONS: Record<PipelineStage, string> = {
   IMPORT: "Connecting to video source and fetching streaming metadata.",
   SOURCE_MEDIA: "Caching high-fidelity source video and audio tracks.",
+  POLICY_RESEARCH: "Synthesizing authoritative market compliance policy and classification rules via Parallel Search.",
+  VIDEO_UNDERSTANDING: "Gemini 3.7 Flash agentic video understanding detecting sensitive moments and narrative preservation constraints.",
   TRANSCRIPTION: "Generating word-level timestamped transcripts with speaker diarization.",
   SCENE_ANALYSIS: "Segmenting visual shots and continuous dramatic narrative beats.",
   INDEXING: "Indexing visual attributes and character appearances for rapid memory retrieval.",
@@ -25,7 +29,7 @@ export const STAGE_DESCRIPTIONS: Record<PipelineStage, string> = {
   NARRATIVE_ANALYSIS: "Preserving dramatic intent, emotional stakes, and relationship dynamics.",
   ADAPTATION_PLANNING: "Formulating creative alternatives that maintain narrative coherence.",
   REVIEW: "Flagging generated alternatives that require your creative judgment.",
-  ADAPTATION_EXECUTION: "Generating context-aware replacement video and voice-matched audio.",
+  ADAPTATION_EXECUTION: "Generating context-aware replacement video with Veo and voice-matched audio.",
   VALIDATION: "Verifying that replacement clips satisfy safety and narrative requirements.",
   FINAL_RENDER: "Assembling the full-length seamless video with adapted intervals.",
 };

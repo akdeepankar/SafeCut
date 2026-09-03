@@ -56,7 +56,7 @@ Timing Fit & Execution Intervals:
 
 Supported Non-Dialogue Strategies:
 1. VISUAL_REPLACEMENT: For visual content (e.g. passionate kiss -> warm embrace / holding hands / affectionate look).
-   - Preserve characters, location, lighting, camera angle, and relationship milestone.
+   - Preserve characters, location, lighting, camera angle, and relationship milestone. Do not display or switch to any other camera angle; keep the shot framing and camera angle exactly as it is.
 2. IMPLIED_ACTION: For graphic violence (e.g. attacker movement -> cut to reaction -> remove explicit impact -> retain aftermath showing victim injured).
    - Preserve physical and plot consequences (injuries, incapacitation).
 3. TRIM: Minor trim of non-essential start/end frames if narrative is fully preserved.
